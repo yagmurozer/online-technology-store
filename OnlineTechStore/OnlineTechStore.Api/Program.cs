@@ -2,12 +2,15 @@ using Microsoft.EntityFrameworkCore;
 using OnlineTechStore.Api.Data;
 using Microsoft.OpenApi.Models;
 using OnlineTechStore.Api.Auth;
+using OnlineTechStore.Api.Services;
 
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+
+builder.Services.AddScoped<IProductService, ProductService>();
 
 
 // Add services to the container.
