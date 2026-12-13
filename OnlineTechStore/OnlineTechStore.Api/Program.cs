@@ -13,6 +13,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddScoped<IProductService, ProductService>();
 
 
+builder.Services.AddScoped<IOrderService, OrderService>();
 // Add services to the container.
 
 builder.Services.AddControllers();
