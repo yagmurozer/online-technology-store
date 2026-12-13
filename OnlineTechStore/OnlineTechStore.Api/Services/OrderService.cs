@@ -6,6 +6,9 @@ using OnlineTechStore.Api.Models.Enums;
 
 namespace OnlineTechStore.Api.Services;
 
+/// <summary>
+/// Enforces deterministic stock and quantity validation before persisting customer orders (SR-01 / OTS-12).
+/// </summary>
 public sealed class OrderService : IOrderService
 {
     private readonly AppDbContext _dbContext;
@@ -19,50 +22,91 @@ public sealed class OrderService : IOrderService
         PlaceOrderRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        var inputValidationError = ValidateRequestStructure(request);
+        if (inputValidationError is not null)
+        {
+            return PlaceOrderResult.Fail(inputValidationError);
+        }
+
+        // Aggregate duplicate product lines so split lines cannot bypass stock validation
+        var requestedByProduct = AggregateQuantitiesByProduct(request.Items);
+        var products = await LoadProductsAsync(requestedByProduct.Keys, cancellationToken);
+
+        var stockValidationError = ValidateStockAvailability(requestedByProduct, products);
+        if (stockValidationError is not null)
+        {
+            return PlaceOrderResult.Fail(stockValidationError);
+        }
+
+        var order = BuildOrderAndDeductStock(request.CustomerId, requestedByProduct, products);
+        _dbContext.Orders.Add(order);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        return PlaceOrderResult.Ok(order.Id);
+    }
+
+    private static string? ValidateRequestStructure(PlaceOrderRequestDto? request)
+    {
         if (request is null || request.Items is null || request.Items.Count == 0)
         {
-            return PlaceOrderResult.Fail("Order must contain at least one item.");
+            return "Order must contain at least one item.";
         }
 
-        foreach (var item in request.Items)
+        if (request.Items.Any(i => i.Quantity <= 0))
         {
-            if (item.Quantity <= 0)
-            {
-                return PlaceOrderResult.Fail("Order quantity must be greater than zero.");
-            }
+            return "Order quantity must be greater than zero.";
         }
 
-        var requestedQuantitiesByProduct = request.Items
-            .GroupBy(i => i.ProductId)
-            .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+        return null;
+    }
 
-        var productIds = requestedQuantitiesByProduct.Keys.ToList();
-        var products = await _dbContext.Products
-            .Where(p => productIds.Contains(p.Id))
+    private static Dictionary<int, int> AggregateQuantitiesByProduct(IEnumerable<OrderItemRequestDto> items) =>
+        items.GroupBy(i => i.ProductId)
+             .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+
+    private async Task<Dictionary<int, Product>> LoadProductsAsync(
+        IEnumerable<int> productIds,
+        CancellationToken cancellationToken)
+    {
+        var ids = productIds.ToList();
+        return await _dbContext.Products
+            .Where(p => ids.Contains(p.Id))
             .ToDictionaryAsync(p => p.Id, cancellationToken);
+    }
 
-        foreach (var (productId, totalQuantity) in requestedQuantitiesByProduct)
+    private static string? ValidateStockAvailability(
+        Dictionary<int, int> requestedByProduct,
+        Dictionary<int, Product> products)
+    {
+        foreach (var (productId, totalQuantity) in requestedByProduct)
         {
             if (!products.TryGetValue(productId, out var product))
             {
-                return PlaceOrderResult.Fail($"Product with ID {productId} was not found.");
+                return $"Product with ID {productId} was not found.";
             }
 
             if (totalQuantity > product.StockQuantity)
             {
-                return PlaceOrderResult.Fail(
-                    $"Insufficient stock for product '{product.Name}'. Available: {product.StockQuantity}, requested: {totalQuantity}.");
+                return $"Insufficient stock for product '{product.Name}'. Available: {product.StockQuantity}, requested: {totalQuantity}.";
             }
         }
 
+        return null;
+    }
+
+    private static Order BuildOrderAndDeductStock(
+        int customerId,
+        Dictionary<int, int> requestedByProduct,
+        Dictionary<int, Product> products)
+    {
         var order = new Order
         {
-            CustomerId = request.CustomerId,
+            CustomerId = customerId,
             Status = OrderStatus.Placed,
             OrderedAt = DateTime.UtcNow
         };
 
-        foreach (var (productId, totalQuantity) in requestedQuantitiesByProduct)
+        foreach (var (productId, totalQuantity) in requestedByProduct)
         {
             var product = products[productId];
             product.StockQuantity -= totalQuantity;
@@ -76,13 +120,6 @@ public sealed class OrderService : IOrderService
             });
         }
 
-        _dbContext.Orders.Add(order);
-        await _dbContext.SaveChangesAsync(cancellationToken);
-
-        return PlaceOrderResult.Ok(order.Id);
+        return order;
     }
 }
-
-
-
-
