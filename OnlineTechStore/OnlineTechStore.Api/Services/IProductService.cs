@@ -8,4 +8,5 @@ namespace OnlineTechStore.Api.Services;
 public interface IProductService
 {
     Task<IReadOnlyList<ProductResponseDto>> GetAllProductsAsync(CancellationToken cancellationToken = default);
+    Task<CreateProductResult> CreateProductAsync(CreateProductRequestDto request, CancellationToken cancellationToken = default);
 }
