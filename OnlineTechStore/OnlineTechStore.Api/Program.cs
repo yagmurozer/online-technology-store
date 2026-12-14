@@ -50,6 +50,26 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
+// Support one-command database reset (--reset-db) and idempotent development seeding (DEV-04 / OTS-24)
+if (args.Contains("--reset-db", StringComparer.OrdinalIgnoreCase))
+{
+    using var scope = app.Services.CreateScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await dbContext.Database.MigrateAsync();
+    await DbSeeder.ResetAndSeedAsync(dbContext);
+    Console.WriteLine("Database reset and synthetic seed data applied successfully.");
+    return;
+}
+
+if (app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await dbContext.Database.MigrateAsync();
+    await DbSeeder.SeedAsync(dbContext);
+}
+
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
