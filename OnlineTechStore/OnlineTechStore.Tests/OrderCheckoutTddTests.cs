@@ -17,72 +17,83 @@ namespace OnlineTechStore.Tests;
 // OTS-11: HTTP checkout TDD coverage for UR-04 and SR-11.
 public sealed class OrderCheckoutTddTests
 {
-    [Fact]
-    public async Task PlaceOrder_WithValidCustomerAndStock_Returns201Created()
+    private static async Task<(int CustomerId, int ProductId)>
+        SeedAsync(TestDbContextFactory factory)
     {
-        // Arrange
-        using var factory = new TestDbContextFactory();
+        using var db = factory.CreateContext();
 
-        int customerId;
-        int productId;
-
-        using (var db = factory.CreateContext())
+        var customer = new User
         {
-            var customer = new User
+            Name = "Alice",
+            Role = UserRole.Customer
+        };
+
+        var category = new Category
+        {
+            Name = "Accessories"
+        };
+
+        var product = new Product
+        {
+            Name = "Wireless Mouse",
+            Category = category,
+            Price = 100m,
+            StockQuantity = 5
+        };
+
+        db.Users.Add(customer);
+        db.Products.Add(product);
+
+        await db.SaveChangesAsync();
+
+        return (customer.Id, product.Id);
+    }
+
+    private static WebApplicationFactory<ProductsController>
+        CreateApplication(TestDbContextFactory factory)
+    {
+        return new WebApplicationFactory<ProductsController>()
+            .WithWebHostBuilder(builder =>
             {
-                Name = "Alice",
-                Role = UserRole.Customer
-            };
+                builder.UseEnvironment("Testing");
 
-            var category = new Category
-            {
-                Name = "Accessories"
-            };
-
-            var product = new Product
-            {
-                Name = "Wireless Mouse",
-                Category = category,
-                Price = 100m,
-                StockQuantity = 5
-            };
-
-            db.Users.Add(customer);
-            db.Products.Add(product);
-
-            await db.SaveChangesAsync();
-
-            customerId = customer.Id;
-            productId = product.Id;
-        }
-
-        using var application =
-            new WebApplicationFactory<ProductsController>()
-                .WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services =>
                 {
-                    builder.UseEnvironment("Testing");
+                    services.RemoveAll<AppDbContext>();
 
-                    builder.ConfigureServices(services =>
-                    {
-                        services.RemoveAll<AppDbContext>();
-
-                        services.AddScoped<AppDbContext>(
-                            _ => factory.CreateContext());
-                    });
+                    services.AddScoped<AppDbContext>(
+                        _ => factory.CreateContext());
                 });
+            });
+    }
 
-        using var client = application.CreateClient(
+    private static HttpClient CreateClient(
+        WebApplicationFactory<ProductsController> application,
+        int? userId = null)
+    {
+        var client = application.CreateClient(
             new WebApplicationFactoryClientOptions
             {
                 BaseAddress = new Uri("https://localhost"),
                 AllowAutoRedirect = false
             });
 
-        client.DefaultRequestHeaders.Add(
-            AuthConstants.UserIdHeaderName,
-            customerId.ToString());
+        if (userId.HasValue)
+        {
+            client.DefaultRequestHeaders.Add(
+                AuthConstants.UserIdHeaderName,
+                userId.Value.ToString());
+        }
 
-        var request = new
+        return client;
+    }
+
+    private static object CreateOrderRequest(
+        int customerId,
+        int productId,
+        int quantity = 2)
+    {
+        return new
         {
             CustomerId = customerId,
             Items = new[]
@@ -90,12 +101,25 @@ public sealed class OrderCheckoutTddTests
                 new
                 {
                     ProductId = productId,
-                    Quantity = 2
+                    Quantity = quantity
                 }
             }
         };
+    }
 
-        // Verify that the existing API is reachable.
+    [Fact]
+    public async Task PlaceOrder_WithValidCustomerAndStock_Returns201Created()
+    {
+        // Arrange
+        using var factory = new TestDbContextFactory();
+
+        var (customerId, productId) = await SeedAsync(factory);
+
+        using var application = CreateApplication(factory);
+        using var client = CreateClient(application, customerId);
+
+        var request = CreateOrderRequest(customerId, productId);
+
         using var catalogue = await client.GetAsync("/api/products");
 
         Assert.Equal(HttpStatusCode.OK, catalogue.StatusCode);
