@@ -12,10 +12,14 @@ namespace OnlineTechStore.Api.Services;
 public sealed class OrderService : IOrderService
 {
     private readonly AppDbContext _dbContext;
+    private readonly TimeProvider _timeProvider;
 
-    public OrderService(AppDbContext dbContext)
+    public OrderService(
+        AppDbContext dbContext,
+        TimeProvider? timeProvider = null)
     {
         _dbContext = dbContext;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<PlaceOrderResult> PlaceOrderAsync(
@@ -94,7 +98,7 @@ public sealed class OrderService : IOrderService
         return null;
     }
 
-    private static Order BuildOrderAndDeductStock(
+    private Order BuildOrderAndDeductStock(
         int customerId,
         Dictionary<int, int> requestedByProduct,
         Dictionary<int, Product> products)
@@ -104,7 +108,7 @@ public sealed class OrderService : IOrderService
             CustomerId = customerId,
             Status = OrderStatus.Placed,
             PaymentStatus = PaymentStatus.Paid,
-            OrderedAt = DateTime.UtcNow
+            OrderedAt = _timeProvider.GetUtcNow().UtcDateTime
         };
 
         foreach (var (productId, totalQuantity) in requestedByProduct)
