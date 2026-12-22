@@ -1,6 +1,51 @@
-@OnlineTechStore.Api_HostAddress = http://localhost:5090
+@baseUrl = https://localhost:7078
 
-GET {{OnlineTechStore.Api_HostAddress}}/weatherforecast/
+# Replace these values with the actual database IDs.
+# IDs may change after resetting the database.
+
+@staffId = 0
+@customerId = 0
+@categoryId = 0
+
+### 1. List all products
+GET {{baseUrl}}/api/products
 Accept: application/json
 
-###
+### 2. Create a product as Staff
+POST {{baseUrl}}/api/products
+Content-Type: application/json
+X-User-Id: {{staffId}}
+
+{
+  "name": "OTS-38 Demo Mouse",
+  "price": 29.90,
+  "stockQuantity": 4,
+  "categoryId": {{categoryId}}
+}
+
+### 3. Verify the created product
+GET {{baseUrl}}/api/products
+Accept: application/json
+
+### 4. Unauthorized request - Expected HTTP 401
+POST {{baseUrl}}/api/products
+Content-Type: application/json
+
+{
+  "name": "Unauthorized Product",
+  "price": 49.90,
+  "stockQuantity": 5,
+  "categoryId": {{categoryId}}
+}
+
+### 5. Customer attempting Staff action - Expected HTTP 403
+POST {{baseUrl}}/api/products
+Content-Type: application/json
+X-User-Id: {{customerId}}
+
+{
+  "name": "Forbidden Product",
+  "price": 59.90,
+  "stockQuantity": 3,
+  "categoryId": {{categoryId}}
+}
