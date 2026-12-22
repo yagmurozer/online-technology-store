@@ -33,7 +33,17 @@ public sealed class OrderService : IOrderService
         }
 
         // Aggregate duplicate product lines so split lines cannot bypass stock validation
-        var requestedByProduct = AggregateQuantitiesByProduct(request.Items);
+        Dictionary<int, int> requestedByProduct;
+
+        try
+        {
+            requestedByProduct = AggregateQuantitiesByProduct(request.Items);
+        }
+        catch (OverflowException)
+        {
+            return PlaceOrderResult.Fail(
+                "Combined product quantity exceeds the supported limit.");
+        }
         var products = await LoadProductsAsync(requestedByProduct.Keys, cancellationToken);
 
         var stockValidationError = ValidateStockAvailability(requestedByProduct, products);
@@ -54,6 +64,11 @@ public sealed class OrderService : IOrderService
         if (request is null || request.Items is null || request.Items.Count == 0)
         {
             return "Order must contain at least one item.";
+        }
+
+        if (request.Items.Any(i => i is null))
+        {
+            return "Order items cannot contain null entries.";
         }
 
         if (request.Items.Any(i => i.Quantity <= 0))
