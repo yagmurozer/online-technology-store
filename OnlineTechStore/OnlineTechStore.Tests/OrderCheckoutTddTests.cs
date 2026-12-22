@@ -183,4 +183,61 @@ public sealed class OrderCheckoutTddTests
 
         Assert.Equal(3, product.StockQuantity);
     }
+    private sealed class FixedTimeProvider : TimeProvider
+    {
+        private readonly DateTimeOffset _utcNow;
+
+        public FixedTimeProvider(DateTimeOffset utcNow)
+        {
+            _utcNow = utcNow;
+        }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            return _utcNow;
+        }
+    }
+
+    [Fact]
+    public async Task PlaceOrder_UsesTimeProviderForOrderedAt()
+    {
+        // Arrange
+        using var factory = new TestDbContextFactory();
+
+        var (customerId, productId) = await SeedAsync(factory);
+
+        var fixedTime = new DateTimeOffset(
+            2035, 1, 15, 10, 30, 0, TimeSpan.Zero);
+
+        using var baseApplication = CreateApplication(factory);
+
+        using var application = baseApplication
+            .WithWebHostBuilder(builder =>
+            {
+                builder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<TimeProvider>();
+
+                    services.AddSingleton<TimeProvider>(
+                        new FixedTimeProvider(fixedTime));
+                });
+            });
+
+        using var client = CreateClient(application, customerId);
+
+        var request = CreateOrderRequest(customerId, productId);
+
+        // Act
+        using var response = await client.PostAsJsonAsync(
+            "/api/orders", request);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        using var verify = factory.CreateContext();
+
+        var order = await verify.Orders.SingleAsync();
+
+        Assert.Equal(fixedTime.UtcDateTime, order.OrderedAt);
+    }
 }
