@@ -12,10 +12,14 @@ namespace OnlineTechStore.Api.Services;
 public sealed class OrderService : IOrderService
 {
     private readonly AppDbContext _dbContext;
+    private readonly TimeProvider _timeProvider;
 
-    public OrderService(AppDbContext dbContext)
+    public OrderService(
+        AppDbContext dbContext,
+        TimeProvider? timeProvider = null)
     {
         _dbContext = dbContext;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<PlaceOrderResult> PlaceOrderAsync(
@@ -29,7 +33,17 @@ public sealed class OrderService : IOrderService
         }
 
         // Aggregate duplicate product lines so split lines cannot bypass stock validation
-        var requestedByProduct = AggregateQuantitiesByProduct(request.Items);
+        Dictionary<int, int> requestedByProduct;
+
+        try
+        {
+            requestedByProduct = AggregateQuantitiesByProduct(request.Items);
+        }
+        catch (OverflowException)
+        {
+            return PlaceOrderResult.Fail(
+                "Combined product quantity exceeds the supported limit.");
+        }
         var products = await LoadProductsAsync(requestedByProduct.Keys, cancellationToken);
 
         var stockValidationError = ValidateStockAvailability(requestedByProduct, products);
@@ -50,6 +64,11 @@ public sealed class OrderService : IOrderService
         if (request is null || request.Items is null || request.Items.Count == 0)
         {
             return "Order must contain at least one item.";
+        }
+
+        if (request.Items.Any(i => i is null))
+        {
+            return "Order items cannot contain null entries.";
         }
 
         if (request.Items.Any(i => i.Quantity <= 0))
@@ -94,7 +113,7 @@ public sealed class OrderService : IOrderService
         return null;
     }
 
-    private static Order BuildOrderAndDeductStock(
+    private Order BuildOrderAndDeductStock(
         int customerId,
         Dictionary<int, int> requestedByProduct,
         Dictionary<int, Product> products)
@@ -103,7 +122,8 @@ public sealed class OrderService : IOrderService
         {
             CustomerId = customerId,
             Status = OrderStatus.Placed,
-            OrderedAt = DateTime.UtcNow
+            PaymentStatus = PaymentStatus.Paid,
+            OrderedAt = _timeProvider.GetUtcNow().UtcDateTime
         };
 
         foreach (var (productId, totalQuantity) in requestedByProduct)
