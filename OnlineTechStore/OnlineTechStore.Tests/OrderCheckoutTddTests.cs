@@ -10,6 +10,7 @@ using OnlineTechStore.Api.Data;
 using OnlineTechStore.Api.Models;
 using OnlineTechStore.Api.Models.Enums;
 using OnlineTechStore.Tests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace OnlineTechStore.Tests;
@@ -130,5 +131,56 @@ public sealed class OrderCheckoutTddTests
 
         // Assert
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PlaceOrder_WithValidCustomer_PersistsSimulatedPayment()
+    {
+        // Arrange
+        using var factory = new TestDbContextFactory();
+
+        var (customerId, productId) = await SeedAsync(factory);
+
+        using var application = CreateApplication(factory);
+        using var client = CreateClient(application, customerId);
+
+        var request = CreateOrderRequest(customerId, productId);
+
+        // Act
+        using var response = await client.PostAsJsonAsync(
+            "/api/orders", request);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        using var verify = factory.CreateContext();
+
+        var order = await verify.Orders.SingleAsync();
+
+        Assert.Equal(customerId, order.CustomerId);
+        Assert.Equal(OrderStatus.Placed, order.Status);
+
+        var paymentProperty = verify.Entry(order)
+            .Metadata.FindProperty("PaymentStatus");
+
+        Assert.True(paymentProperty != null,
+            "PaymentStatus must be persisted for successful orders.");
+
+        var paymentStatus = verify.Entry(order)
+            .Property("PaymentStatus").CurrentValue;
+
+        Assert.Equal("Paid", paymentStatus?.ToString());
+
+        var item = await verify.OrderItems.SingleAsync();
+
+        Assert.Equal(order.Id, item.OrderId);
+        Assert.Equal(productId, item.ProductId);
+        Assert.Equal(2, item.Quantity);
+        Assert.Equal(100m, item.UnitPrice);
+
+        var product = await verify.Products
+            .SingleAsync(p => p.Id == productId);
+
+        Assert.Equal(3, product.StockQuantity);
     }
 }
