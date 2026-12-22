@@ -240,4 +240,205 @@ public sealed class OrderCheckoutTddTests
 
         Assert.Equal(fixedTime.UtcDateTime, order.OrderedAt);
     }
+    private static async Task AssertNoOrderChangesAsync(
+    TestDbContextFactory factory,
+    int productId)
+    {
+        using var verify = factory.CreateContext();
+
+        Assert.Empty(await verify.Orders.ToListAsync());
+        Assert.Empty(await verify.OrderItems.ToListAsync());
+
+        var product = await verify.Products
+            .SingleAsync(p => p.Id == productId);
+
+        Assert.Equal(5, product.StockQuantity);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(999999)]
+    public async Task PlaceOrder_WithMissingOrUnknownUser_Returns401(
+        int? userId)
+    {
+        using var factory = new TestDbContextFactory();
+
+        var (customerId, productId) = await SeedAsync(factory);
+
+        using var application = CreateApplication(factory);
+        using var client = CreateClient(application, userId);
+
+        var request = CreateOrderRequest(customerId, productId);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+
+        await AssertNoOrderChangesAsync(factory, productId);
+    }
+
+    [Fact]
+    public async Task PlaceOrder_WithStaffRole_Returns403()
+    {
+        using var factory = new TestDbContextFactory();
+
+        var (_, productId) = await SeedAsync(factory);
+
+        int staffId;
+
+        using (var db = factory.CreateContext())
+        {
+            var staff = new User
+            {
+                Name = "Sam",
+                Role = UserRole.Staff
+            };
+
+            db.Users.Add(staff);
+            await db.SaveChangesAsync();
+
+            staffId = staff.Id;
+        }
+
+        using var application = CreateApplication(factory);
+        using var client = CreateClient(application, staffId);
+
+        var request = CreateOrderRequest(staffId, productId);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+
+        await AssertNoOrderChangesAsync(factory, productId);
+    }
+
+    [Fact]
+    public async Task PlaceOrder_WithMismatchedCustomerId_Returns403()
+    {
+        using var factory = new TestDbContextFactory();
+
+        var (customerId, productId) = await SeedAsync(factory);
+
+        int otherCustomerId;
+
+        using (var db = factory.CreateContext())
+        {
+            var otherCustomer = new User
+            {
+                Name = "Bob",
+                Role = UserRole.Customer
+            };
+
+            db.Users.Add(otherCustomer);
+            await db.SaveChangesAsync();
+
+            otherCustomerId = otherCustomer.Id;
+        }
+
+        using var application = CreateApplication(factory);
+        using var client = CreateClient(application, customerId);
+
+        var request = CreateOrderRequest(otherCustomerId, productId);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+
+        await AssertNoOrderChangesAsync(factory, productId);
+    }
+
+    [Fact]
+    public async Task PlaceOrder_WithUnknownProduct_Returns400()
+    {
+        using var factory = new TestDbContextFactory();
+
+        var (customerId, productId) = await SeedAsync(factory);
+
+        using var application = CreateApplication(factory);
+        using var client = CreateClient(application, customerId);
+
+        var request = new
+        {
+            CustomerId = customerId,
+            Items = new[]
+            {
+            new { ProductId = productId, Quantity = 2 },
+            new { ProductId = 999999, Quantity = 1 }
+        }
+        };
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        await AssertNoOrderChangesAsync(factory, productId);
+    }
+
+    [Fact]
+    public async Task PlaceOrder_WithNullOrderLine_Returns400()
+    {
+        using var factory = new TestDbContextFactory();
+
+        var (customerId, productId) = await SeedAsync(factory);
+
+        using var application = CreateApplication(factory);
+        using var client = CreateClient(application, customerId);
+
+        var request = new
+        {
+            CustomerId = customerId,
+            Items = new object?[]
+            {
+            new { ProductId = productId, Quantity = 2 },
+            null
+            }
+        };
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        await AssertNoOrderChangesAsync(factory, productId);
+    }
+
+    [Fact]
+    public async Task PlaceOrder_WithQuantityOverflow_Returns400()
+    {
+        using var factory = new TestDbContextFactory();
+
+        var (customerId, productId) = await SeedAsync(factory);
+
+        using var application = CreateApplication(factory);
+        using var client = CreateClient(application, customerId);
+
+        var request = new
+        {
+            CustomerId = customerId,
+            Items = new[]
+            {
+            new
+            {
+                ProductId = productId,
+                Quantity = int.MaxValue
+            },
+            new
+            {
+                ProductId = productId,
+                Quantity = 1
+            }
+        }
+        };
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        await AssertNoOrderChangesAsync(factory, productId);
+    }
 }
