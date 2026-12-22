@@ -103,6 +103,7 @@ public sealed class OrderService : IOrderService
         {
             CustomerId = customerId,
             Status = OrderStatus.Placed,
+            PaymentStatus = PaymentStatus.Paid,
             OrderedAt = DateTime.UtcNow
         };
 
