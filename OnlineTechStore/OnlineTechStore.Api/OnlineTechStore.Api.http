@@ -71,7 +71,7 @@ X-User-Id: {{customerId}}
 POST {{baseUrl}}/api/orders/{{orderId}}/deliver
 X-User-Id: {{staffId}}
 
-### 8. Repeat delivery preserves original DeliveredAt (OTS-25) - Expected HTTP 200
+### 8. Repeat delivery preserves original DeliveredAt (OTS-25) - Expected HTTP 409
 POST {{baseUrl}}/api/orders/{{orderId}}/deliver
 X-User-Id: {{staffId}}
 

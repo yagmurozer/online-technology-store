@@ -77,6 +77,7 @@ public sealed class OrdersController : ControllerBase
     /// </summary>
     [HttpPost("{id:int}/deliver")]
     [RequireRole(UserRole.Staff)]
+    [ProducesResponseType(typeof(DeliverOrderResponseDto), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(DeliverOrderResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -102,6 +103,11 @@ public sealed class OrdersController : ControllerBase
             {
                 error = result.ErrorMessage
             });
+        }
+
+        if (result.Delivery.AlreadyDelivered)
+        {
+            return Conflict(result.Delivery);
         }
 
         return Ok(result.Delivery);
