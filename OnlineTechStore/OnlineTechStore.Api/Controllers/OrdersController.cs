@@ -69,4 +69,41 @@ public sealed class OrdersController : ControllerBase
             orderId = result.OrderId
         });
     }
+
+    /// <summary>
+    /// Marks a placed order as delivered using deterministic UTC time.
+    /// Repeat or simultaneous calls preserve the original delivery timestamp.
+    /// UR-08, SR-06 / OTS-25
+    /// </summary>
+    [HttpPost("{id:int}/deliver")]
+    [RequireRole(UserRole.Staff)]
+    [ProducesResponseType(typeof(DeliverOrderResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DeliverOrderResponseDto>> DeliverOrder(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var result = await _orderService.DeliverOrderAsync(id, cancellationToken);
+
+        if (result.NotFound)
+        {
+            return NotFound(new
+            {
+                error = result.ErrorMessage
+            });
+        }
+
+        if (!result.Success || result.Delivery is null)
+        {
+            return BadRequest(new
+            {
+                error = result.ErrorMessage
+            });
+        }
+
+        return Ok(result.Delivery);
+    }
 }
