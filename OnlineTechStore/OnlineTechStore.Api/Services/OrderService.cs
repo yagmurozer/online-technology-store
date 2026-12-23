@@ -59,6 +59,68 @@ public sealed class OrderService : IOrderService
         return PlaceOrderResult.Ok(order.Id);
     }
 
+    public async Task<DeliverOrderResult> DeliverOrderAsync(
+        int orderId,
+        CancellationToken cancellationToken = default)
+    {
+        if (orderId <= 0)
+        {
+            return DeliverOrderResult.OrderNotFound(orderId);
+        }
+
+        var deliveryTimestamp = _timeProvider.GetUtcNow().UtcDateTime;
+
+        // Atomically transition Placed -> Delivered once so concurrent or repeat attempts never overwrite DeliveredAt (SR-06 / OTS-25)
+        var updatedRows = await _dbContext.Orders
+            .Where(o => o.Id == orderId && o.Status == OrderStatus.Placed && o.DeliveredAt == null)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(o => o.Status, OrderStatus.Delivered)
+                    .SetProperty(o => o.DeliveredAt, deliveryTimestamp),
+                cancellationToken);
+
+        if (updatedRows == 1)
+        {
+            return DeliverOrderResult.Ok(
+                BuildDeliveryResponse(orderId, OrderStatus.Delivered, deliveryTimestamp, alreadyDelivered: false));
+        }
+
+        var existingOrder = await _dbContext.Orders
+            .AsNoTracking()
+            .SingleOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+
+        if (existingOrder is null)
+        {
+            return DeliverOrderResult.OrderNotFound(orderId);
+        }
+
+        if (existingOrder.Status == OrderStatus.Delivered && existingOrder.DeliveredAt.HasValue)
+        {
+            return DeliverOrderResult.Ok(
+                BuildDeliveryResponse(
+                    existingOrder.Id,
+                    existingOrder.Status,
+                    existingOrder.DeliveredAt.Value,
+                    alreadyDelivered: true));
+        }
+
+        return DeliverOrderResult.Fail(
+            $"Order with ID {orderId} cannot be marked as delivered from status '{existingOrder.Status}'.");
+    }
+
+    private static DeliverOrderResponseDto BuildDeliveryResponse(
+        int orderId,
+        OrderStatus status,
+        DateTime deliveredAt,
+        bool alreadyDelivered) =>
+        new()
+        {
+            OrderId = orderId,
+            Status = status.ToString(),
+            DeliveredAt = DateTime.SpecifyKind(deliveredAt, DateTimeKind.Utc),
+            AlreadyDelivered = alreadyDelivered
+        };
+
     private static string? ValidateRequestStructure(PlaceOrderRequestDto? request)
     {
         if (request is null || request.Items is null || request.Items.Count == 0)

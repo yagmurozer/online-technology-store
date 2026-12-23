@@ -6,6 +6,8 @@
 @staffId = 0
 @customerId = 0
 @categoryId = 0
+@productId = 0
+@orderId = 0
 
 ### 1. List all products
 GET {{baseUrl}}/api/products
@@ -49,3 +51,34 @@ X-User-Id: {{customerId}}
   "stockQuantity": 3,
   "categoryId": {{categoryId}}
 }
+
+### 6. Place an order as Customer (OTS-11) - Expected HTTP 201
+POST {{baseUrl}}/api/orders
+Content-Type: application/json
+X-User-Id: {{customerId}}
+
+{
+  "customerId": {{customerId}},
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 1
+    }
+  ]
+}
+
+### 7. Staff marks order as delivered (OTS-25) - Expected HTTP 200
+POST {{baseUrl}}/api/orders/{{orderId}}/deliver
+X-User-Id: {{staffId}}
+
+### 8. Repeat delivery preserves original DeliveredAt (OTS-25) - Expected HTTP 409
+POST {{baseUrl}}/api/orders/{{orderId}}/deliver
+X-User-Id: {{staffId}}
+
+### 9. Customer attempting order delivery (OTS-25) - Expected HTTP 403
+POST {{baseUrl}}/api/orders/{{orderId}}/deliver
+X-User-Id: {{customerId}}
+
+### 10. Unknown order delivery (OTS-25) - Expected HTTP 404
+POST {{baseUrl}}/api/orders/999999/deliver
+X-User-Id: {{staffId}}
