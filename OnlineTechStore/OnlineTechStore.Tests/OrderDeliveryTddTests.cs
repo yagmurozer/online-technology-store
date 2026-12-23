@@ -280,7 +280,7 @@ public sealed class OrderDeliveryTddTests
         clock.SetUtcNow(repeatDeliveryTime);
 
         using var secondResponse = await staffClient.PostAsync($"/api/orders/{orderId}/deliver", content: null);
-        Assert.Equal(HttpStatusCode.OK, secondResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, secondResponse.StatusCode);
 
         var secondBody = await secondResponse.Content.ReadFromJsonAsync<DeliveryResponseBody>();
         Assert.NotNull(secondBody);
@@ -359,66 +359,52 @@ public sealed class OrderDeliveryTddTests
     [Fact]
     public async Task DeliverOrder_WithSimultaneousAttempts_PreservesFirstDeliveryTimestamp()
     {
-        using var concurrentDb = new ConcurrentSqliteDatabase();
+        using var db = new ConcurrentSqliteDatabase();
+        var start = new DateTimeOffset(2035, 4, 2, 12, 0, 0, TimeSpan.Zero);
         var (_, staffId, orderId) = await SeedPlacedOrderAsync(
-            () => concurrentDb.CreateContext(),
-            new DateTimeOffset(2035, 4, 1, 10, 0, 0, TimeSpan.Zero));
+            () => db.CreateContext(), start.AddDays(-1));
+        var clock = new SteppingTimeProvider(start, TimeSpan.FromMinutes(1));
+        using var app = CreateApplication(() => db.CreateContext(), clock);
+        var url = $"/api/orders/{orderId}/deliver";
+        var gate = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var startTime = new DateTimeOffset(2035, 4, 2, 12, 0, 0, TimeSpan.Zero);
-        var steppingClock = new SteppingTimeProvider(startTime, TimeSpan.FromMinutes(1));
-
-        using var app = CreateApplication(() => concurrentDb.CreateContext(), steppingClock);
-
-        const int concurrentRequests = 6;
-        using var startGate = new ManualResetEventSlim(false);
-
-        var tasks = Enumerable.Range(0, concurrentRequests).Select(async _ =>
+        var tasks = Enumerable.Range(0, 6).Select(async index =>
         {
             using var client = CreateClient(app, staffId.ToString());
-
-            await Task.Run(() => startGate.Wait());
-
-            using var response = await client.PostAsync($"/api/orders/{orderId}/deliver", content: null);
-            var body = response.StatusCode == HttpStatusCode.OK
-                ? await response.Content.ReadFromJsonAsync<DeliveryResponseBody>()
-                : null;
-
-            return (response.StatusCode, body);
+            await gate.Task;
+            using var response = await client.PostAsync(url, content: null);
+            var status = response.StatusCode;
+            Assert.True(status == HttpStatusCode.OK ||
+                        status == HttpStatusCode.Conflict, $"Unexpected HTTP {(int)status}");
+            var body = await response.Content.ReadFromJsonAsync<DeliveryResponseBody>();
+            Assert.NotNull(body);
+            return (Status: status, Body: body!);
         }).ToArray();
 
-        startGate.Set();
+        gate.SetResult(true);
         var results = await Task.WhenAll(tasks);
-
-        Assert.All(results, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
-        Assert.All(results, r => Assert.NotNull(r.body));
-
-        var bodies = results.Select(r => r.body!).ToList();
-
-        // Exactly one simultaneous request performs the initial transition; the rest preserve it
-        Assert.Equal(1, bodies.Count(b => !b.AlreadyDelivered));
-        Assert.Equal(concurrentRequests - 1, bodies.Count(b => b.AlreadyDelivered));
-
-        var winningTimestamp = bodies.Single(b => !b.AlreadyDelivered).DeliveredAt.ToUniversalTime();
-        Assert.All(bodies, b =>
+        var winner = Assert.Single(results.Where(r => r.Status == HttpStatusCode.OK));
+        Assert.Equal(5, results.Count(r => r.Status == HttpStatusCode.Conflict));
+        var first = winner.Body.DeliveredAt.ToUniversalTime();
+        Assert.All(results, r =>
         {
-            Assert.Equal(orderId, b.OrderId);
-            Assert.Equal(nameof(OrderStatus.Delivered), b.Status);
-            Assert.Equal(winningTimestamp, b.DeliveredAt.ToUniversalTime());
+            Assert.Equal(r.Status == HttpStatusCode.Conflict, r.Body.AlreadyDelivered);
+            Assert.Equal(orderId, r.Body.OrderId);
+            Assert.Equal(nameof(OrderStatus.Delivered), r.Body.Status);
+            Assert.Equal(first, r.Body.DeliveredAt.ToUniversalTime());
         });
 
-        using var verifyDb = concurrentDb.CreateContext();
-        var persistedOrder = await verifyDb.Orders.SingleAsync(o => o.Id == orderId);
-        Assert.Equal(OrderStatus.Delivered, persistedOrder.Status);
-        Assert.Equal(winningTimestamp, persistedOrder.DeliveredAt);
-
-        // Follow-up delivery later must still preserve the winning first timestamp
-        using var followUpClient = CreateClient(app, staffId.ToString());
-        using var followUpResponse = await followUpClient.PostAsync($"/api/orders/{orderId}/deliver", content: null);
-        Assert.Equal(HttpStatusCode.OK, followUpResponse.StatusCode);
-
-        var followUpBody = await followUpResponse.Content.ReadFromJsonAsync<DeliveryResponseBody>();
-        Assert.NotNull(followUpBody);
-        Assert.True(followUpBody!.AlreadyDelivered);
-        Assert.Equal(winningTimestamp, followUpBody.DeliveredAt.ToUniversalTime());
+        using var staff = CreateClient(app, staffId.ToString());
+        using var repeat = await staff.PostAsync(url, content: null);
+        Assert.Equal(HttpStatusCode.Conflict, repeat.StatusCode);
+        var last = await repeat.Content.ReadFromJsonAsync<DeliveryResponseBody>();
+        Assert.NotNull(last);
+        Assert.True(last!.AlreadyDelivered);
+        Assert.Equal(first, last.DeliveredAt.ToUniversalTime());
+        using var verify = db.CreateContext();
+        var saved = await verify.Orders.SingleAsync(o => o.Id == orderId);
+        Assert.Equal(OrderStatus.Delivered, saved.Status);
+        Assert.Equal(first, saved.DeliveredAt);
     }
 }
