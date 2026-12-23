@@ -23,15 +23,9 @@ public sealed class OrderDeliveryTddTests
     {
         private DateTimeOffset _utcNow;
 
-        public MutableTimeProvider(DateTimeOffset initialUtcNow)
-        {
-            _utcNow = initialUtcNow;
-        }
+        public MutableTimeProvider(DateTimeOffset initialUtcNow) => _utcNow = initialUtcNow;
 
-        public void SetUtcNow(DateTimeOffset utcNow)
-        {
-            _utcNow = utcNow;
-        }
+        public void SetUtcNow(DateTimeOffset utcNow) => _utcNow = utcNow;
 
         public override DateTimeOffset GetUtcNow() => _utcNow;
     }
@@ -122,6 +116,79 @@ public sealed class OrderDeliveryTddTests
         }
     }
 
+    private static WebApplicationFactory<ProductsController> CreateApplication(
+        Func<AppDbContext> contextFactory,
+        TimeProvider? timeProvider = null)
+    {
+        return new WebApplicationFactory<ProductsController>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Testing");
+                builder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<AppDbContext>();
+                    services.AddScoped<AppDbContext>(_ => contextFactory());
+
+                    if (timeProvider is not null)
+                    {
+                        services.RemoveAll<TimeProvider>();
+                        services.AddSingleton<TimeProvider>(timeProvider);
+                    }
+                });
+            });
+    }
+
+    private static HttpClient CreateClient(
+        WebApplicationFactory<ProductsController> app,
+        string? rawUserIdHeader = null)
+    {
+        var client = app.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false
+        });
+
+        if (rawUserIdHeader is not null)
+        {
+            client.DefaultRequestHeaders.Add(AuthConstants.UserIdHeaderName, rawUserIdHeader);
+        }
+
+        return client;
+    }
+
+    private static async Task<(int CustomerId, int StaffId, int OrderId)> SeedPlacedOrderAsync(
+        Func<AppDbContext> contextFactory,
+        DateTimeOffset orderedAt)
+    {
+        using var db = contextFactory();
+
+        var customer = new User { Name = "Alice", Role = UserRole.Customer };
+        var staff = new User { Name = "Sam", Role = UserRole.Staff };
+        var order = new Order
+        {
+            Customer = customer,
+            Status = OrderStatus.Placed,
+            PaymentStatus = PaymentStatus.Paid,
+            OrderedAt = orderedAt.UtcDateTime
+        };
+
+        db.Users.AddRange(customer, staff);
+        db.Orders.Add(order);
+        await db.SaveChangesAsync();
+
+        return (customer.Id, staff.Id, order.Id);
+    }
+
+    private static async Task AssertOrderRemainsPlacedAsync(
+        Func<AppDbContext> contextFactory,
+        int orderId)
+    {
+        using var verifyDb = contextFactory();
+        var order = await verifyDb.Orders.SingleAsync(o => o.Id == orderId);
+        Assert.Equal(OrderStatus.Placed, order.Status);
+        Assert.Null(order.DeliveredAt);
+    }
+
     [Fact]
     public async Task DeliverOrder_WithStaffAndPlacedOrderFromCheckout_SavesDeliveredAndDeliveredAt()
     {
@@ -150,25 +217,8 @@ public sealed class OrderDeliveryTddTests
         var deliveredTime = new DateTimeOffset(2035, 1, 17, 14, 45, 0, TimeSpan.Zero);
         var clock = new MutableTimeProvider(orderedTime);
 
-        using var app = new WebApplicationFactory<ProductsController>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Testing");
-                builder.ConfigureServices(services =>
-                {
-                    services.RemoveAll<AppDbContext>();
-                    services.AddScoped<AppDbContext>(_ => factory.CreateContext());
-                    services.RemoveAll<TimeProvider>();
-                    services.AddSingleton<TimeProvider>(clock);
-                });
-            });
-
-        using var customerClient = app.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"),
-            AllowAutoRedirect = false
-        });
-        customerClient.DefaultRequestHeaders.Add(AuthConstants.UserIdHeaderName, customerId.ToString());
+        using var app = CreateApplication(() => factory.CreateContext(), clock);
+        using var customerClient = CreateClient(app, customerId.ToString());
 
         // Integrated OTS-11 check: customer places order first
         using var checkoutResponse = await customerClient.PostAsJsonAsync("/api/orders", new
@@ -185,13 +235,7 @@ public sealed class OrderDeliveryTddTests
         // Advance controlled clock and deliver as Staff
         clock.SetUtcNow(deliveredTime);
 
-        using var staffClient = app.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"),
-            AllowAutoRedirect = false
-        });
-        staffClient.DefaultRequestHeaders.Add(AuthConstants.UserIdHeaderName, staffId.ToString());
-
+        using var staffClient = CreateClient(app, staffId.ToString());
         using var deliverResponse = await staffClient.PostAsync($"/api/orders/{orderId}/deliver", content: null);
 
         Assert.Equal(HttpStatusCode.OK, deliverResponse.StatusCode);
@@ -204,64 +248,25 @@ public sealed class OrderDeliveryTddTests
         Assert.False(body.AlreadyDelivered);
 
         using var verifyDb = factory.CreateContext();
-        var order = await verifyDb.Orders.SingleAsync(o => o.Id == orderId);
-        Assert.Equal(OrderStatus.Delivered, order.Status);
-        Assert.Equal(orderedTime.UtcDateTime, order.OrderedAt);
-        Assert.Equal(deliveredTime.UtcDateTime, order.DeliveredAt);
+        var persistedOrder = await verifyDb.Orders.SingleAsync(o => o.Id == orderId);
+        Assert.Equal(OrderStatus.Delivered, persistedOrder.Status);
+        Assert.Equal(orderedTime.UtcDateTime, persistedOrder.OrderedAt);
+        Assert.Equal(deliveredTime.UtcDateTime, persistedOrder.DeliveredAt);
     }
 
     [Fact]
     public async Task DeliverOrder_WhenCalledAgainLater_PreservesOriginalDeliveredAt()
     {
         using var factory = new TestDbContextFactory();
-        int staffId;
-        int orderId;
-
         var orderedTime = new DateTimeOffset(2035, 2, 1, 9, 0, 0, TimeSpan.Zero);
         var firstDeliveryTime = new DateTimeOffset(2035, 2, 3, 12, 0, 0, TimeSpan.Zero);
         var repeatDeliveryTime = new DateTimeOffset(2035, 2, 8, 18, 30, 0, TimeSpan.Zero);
 
-        using (var db = factory.CreateContext())
-        {
-            var customer = new User { Name = "Alice", Role = UserRole.Customer };
-            var staff = new User { Name = "Sam", Role = UserRole.Staff };
-            var order = new Order
-            {
-                Customer = customer,
-                Status = OrderStatus.Placed,
-                PaymentStatus = PaymentStatus.Paid,
-                OrderedAt = orderedTime.UtcDateTime
-            };
-
-            db.Users.AddRange(customer, staff);
-            db.Orders.Add(order);
-            await db.SaveChangesAsync();
-
-            staffId = staff.Id;
-            orderId = order.Id;
-        }
-
+        var (_, staffId, orderId) = await SeedPlacedOrderAsync(() => factory.CreateContext(), orderedTime);
         var clock = new MutableTimeProvider(firstDeliveryTime);
 
-        using var app = new WebApplicationFactory<ProductsController>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Testing");
-                builder.ConfigureServices(services =>
-                {
-                    services.RemoveAll<AppDbContext>();
-                    services.AddScoped<AppDbContext>(_ => factory.CreateContext());
-                    services.RemoveAll<TimeProvider>();
-                    services.AddSingleton<TimeProvider>(clock);
-                });
-            });
-
-        using var staffClient = app.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"),
-            AllowAutoRedirect = false
-        });
-        staffClient.DefaultRequestHeaders.Add(AuthConstants.UserIdHeaderName, staffId.ToString());
+        using var app = CreateApplication(() => factory.CreateContext(), clock);
+        using var staffClient = CreateClient(app, staffId.ToString());
 
         using var firstResponse = await staffClient.PostAsync($"/api/orders/{orderId}/deliver", content: null);
         Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
@@ -297,110 +302,34 @@ public sealed class OrderDeliveryTddTests
     public async Task DeliverOrder_WithMissingInvalidOrUnknownUserId_Returns401AndLeavesOrderUnchanged(string? rawHeaderValue)
     {
         using var factory = new TestDbContextFactory();
-        int orderId;
+        var (_, _, orderId) = await SeedPlacedOrderAsync(
+            () => factory.CreateContext(),
+            new DateTimeOffset(2035, 3, 1, 8, 0, 0, TimeSpan.Zero));
 
-        using (var db = factory.CreateContext())
-        {
-            var customer = new User { Name = "Alice", Role = UserRole.Customer };
-            var order = new Order
-            {
-                Customer = customer,
-                Status = OrderStatus.Placed,
-                PaymentStatus = PaymentStatus.Paid,
-                OrderedAt = new DateTime(2035, 3, 1, 8, 0, 0, DateTimeKind.Utc)
-            };
-
-            db.Users.Add(customer);
-            db.Orders.Add(order);
-            await db.SaveChangesAsync();
-
-            orderId = order.Id;
-        }
-
-        using var app = new WebApplicationFactory<ProductsController>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Testing");
-                builder.ConfigureServices(services =>
-                {
-                    services.RemoveAll<AppDbContext>();
-                    services.AddScoped<AppDbContext>(_ => factory.CreateContext());
-                });
-            });
-
-        using var client = app.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"),
-            AllowAutoRedirect = false
-        });
-
-        if (rawHeaderValue is not null)
-        {
-            client.DefaultRequestHeaders.Add(AuthConstants.UserIdHeaderName, rawHeaderValue);
-        }
+        using var app = CreateApplication(() => factory.CreateContext());
+        using var client = CreateClient(app, rawHeaderValue);
 
         using var response = await client.PostAsync($"/api/orders/{orderId}/deliver", content: null);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-
-        using var verifyDb = factory.CreateContext();
-        var persistedOrder = await verifyDb.Orders.SingleAsync(o => o.Id == orderId);
-        Assert.Equal(OrderStatus.Placed, persistedOrder.Status);
-        Assert.Null(persistedOrder.DeliveredAt);
+        await AssertOrderRemainsPlacedAsync(() => factory.CreateContext(), orderId);
     }
 
     [Fact]
     public async Task DeliverOrder_WithCustomerRole_Returns403AndLeavesOrderUnchanged()
     {
         using var factory = new TestDbContextFactory();
-        int customerId;
-        int orderId;
+        var (customerId, _, orderId) = await SeedPlacedOrderAsync(
+            () => factory.CreateContext(),
+            new DateTimeOffset(2035, 3, 2, 8, 0, 0, TimeSpan.Zero));
 
-        using (var db = factory.CreateContext())
-        {
-            var customer = new User { Name = "Alice", Role = UserRole.Customer };
-            var order = new Order
-            {
-                Customer = customer,
-                Status = OrderStatus.Placed,
-                PaymentStatus = PaymentStatus.Paid,
-                OrderedAt = new DateTime(2035, 3, 2, 8, 0, 0, DateTimeKind.Utc)
-            };
-
-            db.Users.Add(customer);
-            db.Orders.Add(order);
-            await db.SaveChangesAsync();
-
-            customerId = customer.Id;
-            orderId = order.Id;
-        }
-
-        using var app = new WebApplicationFactory<ProductsController>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Testing");
-                builder.ConfigureServices(services =>
-                {
-                    services.RemoveAll<AppDbContext>();
-                    services.AddScoped<AppDbContext>(_ => factory.CreateContext());
-                });
-            });
-
-        using var client = app.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"),
-            AllowAutoRedirect = false
-        });
-        client.DefaultRequestHeaders.Add(AuthConstants.UserIdHeaderName, customerId.ToString());
+        using var app = CreateApplication(() => factory.CreateContext());
+        using var client = CreateClient(app, customerId.ToString());
 
         using var response = await client.PostAsync($"/api/orders/{orderId}/deliver", content: null);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-
-        using var verifyDb = factory.CreateContext();
-        var persistedOrder = await verifyDb.Orders.SingleAsync(o => o.Id == orderId);
-        Assert.Equal(OrderStatus.Placed, persistedOrder.Status);
-        Assert.Null(persistedOrder.DeliveredAt);
+        await AssertOrderRemainsPlacedAsync(() => factory.CreateContext(), orderId);
     }
 
     [Theory]
@@ -410,46 +339,12 @@ public sealed class OrderDeliveryTddTests
     public async Task DeliverOrder_WithUnknownOrderId_Returns404AndLeavesExistingOrdersUnchanged(int unknownOrderId)
     {
         using var factory = new TestDbContextFactory();
-        int staffId;
-        int existingOrderId;
+        var (_, staffId, existingOrderId) = await SeedPlacedOrderAsync(
+            () => factory.CreateContext(),
+            new DateTimeOffset(2035, 3, 3, 8, 0, 0, TimeSpan.Zero));
 
-        using (var db = factory.CreateContext())
-        {
-            var customer = new User { Name = "Alice", Role = UserRole.Customer };
-            var staff = new User { Name = "Sam", Role = UserRole.Staff };
-            var order = new Order
-            {
-                Customer = customer,
-                Status = OrderStatus.Placed,
-                PaymentStatus = PaymentStatus.Paid,
-                OrderedAt = new DateTime(2035, 3, 3, 8, 0, 0, DateTimeKind.Utc)
-            };
-
-            db.Users.AddRange(customer, staff);
-            db.Orders.Add(order);
-            await db.SaveChangesAsync();
-
-            staffId = staff.Id;
-            existingOrderId = order.Id;
-        }
-
-        using var app = new WebApplicationFactory<ProductsController>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Testing");
-                builder.ConfigureServices(services =>
-                {
-                    services.RemoveAll<AppDbContext>();
-                    services.AddScoped<AppDbContext>(_ => factory.CreateContext());
-                });
-            });
-
-        using var client = app.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"),
-            AllowAutoRedirect = false
-        });
-        client.DefaultRequestHeaders.Add(AuthConstants.UserIdHeaderName, staffId.ToString());
+        using var app = CreateApplication(() => factory.CreateContext());
+        using var client = CreateClient(app, staffId.ToString());
 
         using var response = await client.PostAsync($"/api/orders/{unknownOrderId}/deliver", content: null);
 
@@ -458,66 +353,28 @@ public sealed class OrderDeliveryTddTests
         var errorBody = await response.Content.ReadAsStringAsync();
         Assert.Contains("not found", errorBody, StringComparison.OrdinalIgnoreCase);
 
-        using var verifyDb = factory.CreateContext();
-        var existingOrder = await verifyDb.Orders.SingleAsync(o => o.Id == existingOrderId);
-        Assert.Equal(OrderStatus.Placed, existingOrder.Status);
-        Assert.Null(existingOrder.DeliveredAt);
+        await AssertOrderRemainsPlacedAsync(() => factory.CreateContext(), existingOrderId);
     }
 
     [Fact]
     public async Task DeliverOrder_WithSimultaneousAttempts_PreservesFirstDeliveryTimestamp()
     {
         using var concurrentDb = new ConcurrentSqliteDatabase();
-        int staffId;
-        int orderId;
-
-        using (var db = concurrentDb.CreateContext())
-        {
-            var customer = new User { Name = "Alice", Role = UserRole.Customer };
-            var staff = new User { Name = "Sam", Role = UserRole.Staff };
-            var order = new Order
-            {
-                Customer = customer,
-                Status = OrderStatus.Placed,
-                PaymentStatus = PaymentStatus.Paid,
-                OrderedAt = new DateTime(2035, 4, 1, 10, 0, 0, DateTimeKind.Utc)
-            };
-
-            db.Users.AddRange(customer, staff);
-            db.Orders.Add(order);
-            await db.SaveChangesAsync();
-
-            staffId = staff.Id;
-            orderId = order.Id;
-        }
+        var (_, staffId, orderId) = await SeedPlacedOrderAsync(
+            () => concurrentDb.CreateContext(),
+            new DateTimeOffset(2035, 4, 1, 10, 0, 0, TimeSpan.Zero));
 
         var startTime = new DateTimeOffset(2035, 4, 2, 12, 0, 0, TimeSpan.Zero);
         var steppingClock = new SteppingTimeProvider(startTime, TimeSpan.FromMinutes(1));
 
-        using var app = new WebApplicationFactory<ProductsController>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Testing");
-                builder.ConfigureServices(services =>
-                {
-                    services.RemoveAll<AppDbContext>();
-                    services.AddScoped<AppDbContext>(_ => concurrentDb.CreateContext());
-                    services.RemoveAll<TimeProvider>();
-                    services.AddSingleton<TimeProvider>(steppingClock);
-                });
-            });
+        using var app = CreateApplication(() => concurrentDb.CreateContext(), steppingClock);
 
         const int concurrentRequests = 6;
         using var startGate = new ManualResetEventSlim(false);
 
         var tasks = Enumerable.Range(0, concurrentRequests).Select(async _ =>
         {
-            using var client = app.CreateClient(new WebApplicationFactoryClientOptions
-            {
-                BaseAddress = new Uri("https://localhost"),
-                AllowAutoRedirect = false
-            });
-            client.DefaultRequestHeaders.Add(AuthConstants.UserIdHeaderName, staffId.ToString());
+            using var client = CreateClient(app, staffId.ToString());
 
             await Task.Run(() => startGate.Wait());
 
@@ -555,13 +412,7 @@ public sealed class OrderDeliveryTddTests
         Assert.Equal(winningTimestamp, persistedOrder.DeliveredAt);
 
         // Follow-up delivery later must still preserve the winning first timestamp
-        using var followUpClient = app.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"),
-            AllowAutoRedirect = false
-        });
-        followUpClient.DefaultRequestHeaders.Add(AuthConstants.UserIdHeaderName, staffId.ToString());
-
+        using var followUpClient = CreateClient(app, staffId.ToString());
         using var followUpResponse = await followUpClient.PostAsync($"/api/orders/{orderId}/deliver", content: null);
         Assert.Equal(HttpStatusCode.OK, followUpResponse.StatusCode);
 

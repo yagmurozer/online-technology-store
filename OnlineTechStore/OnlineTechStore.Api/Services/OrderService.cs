@@ -81,13 +81,8 @@ public sealed class OrderService : IOrderService
 
         if (updatedRows == 1)
         {
-            return DeliverOrderResult.Ok(new DeliverOrderResponseDto
-            {
-                OrderId = orderId,
-                Status = OrderStatus.Delivered.ToString(),
-                DeliveredAt = DateTime.SpecifyKind(deliveryTimestamp, DateTimeKind.Utc),
-                AlreadyDelivered = false
-            });
+            return DeliverOrderResult.Ok(
+                BuildDeliveryResponse(orderId, OrderStatus.Delivered, deliveryTimestamp, alreadyDelivered: false));
         }
 
         var existingOrder = await _dbContext.Orders
@@ -101,18 +96,30 @@ public sealed class OrderService : IOrderService
 
         if (existingOrder.Status == OrderStatus.Delivered && existingOrder.DeliveredAt.HasValue)
         {
-            return DeliverOrderResult.Ok(new DeliverOrderResponseDto
-            {
-                OrderId = existingOrder.Id,
-                Status = existingOrder.Status.ToString(),
-                DeliveredAt = DateTime.SpecifyKind(existingOrder.DeliveredAt.Value, DateTimeKind.Utc),
-                AlreadyDelivered = true
-            });
+            return DeliverOrderResult.Ok(
+                BuildDeliveryResponse(
+                    existingOrder.Id,
+                    existingOrder.Status,
+                    existingOrder.DeliveredAt.Value,
+                    alreadyDelivered: true));
         }
 
         return DeliverOrderResult.Fail(
             $"Order with ID {orderId} cannot be marked as delivered from status '{existingOrder.Status}'.");
     }
+
+    private static DeliverOrderResponseDto BuildDeliveryResponse(
+        int orderId,
+        OrderStatus status,
+        DateTime deliveredAt,
+        bool alreadyDelivered) =>
+        new()
+        {
+            OrderId = orderId,
+            Status = status.ToString(),
+            DeliveredAt = DateTime.SpecifyKind(deliveredAt, DateTimeKind.Utc),
+            AlreadyDelivered = alreadyDelivered
+        };
 
     private static string? ValidateRequestStructure(PlaceOrderRequestDto? request)
     {
