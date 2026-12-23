@@ -2,9 +2,12 @@ name: .NET CI
 
 on:
   push:
-    branches: [ main, '**' ]
+    branches: ['**']
   pull_request:
-    branches: [ main ]
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -12,21 +15,83 @@ jobs:
     defaults:
       run:
         working-directory: OnlineTechStore
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
 
-      - name: Restore dependencies
-        run: dotnet restore
-
+      - name: Restore
+        run: dotnet restore OnlineTechStore.sln
       - name: Build
-        run: dotnet build --no-restore --configuration Release
+        run: dotnet build OnlineTechStore.sln -c Release --no-restore
+      - name: Test with coverage
+        run: |
+          dotnet test OnlineTechStore.Tests/OnlineTechStore.Tests.csproj -c Release --no-build \
+            --logger "trx;LogFileName=tests.trx" --results-directory TestResults \
+            --collect "XPlat Code Coverage"
 
-      - name: Test
-        run: dotnet test --no-build --configuration Release --verbosity normal
+      - name: Publish test and core coverage summary
+        if: always()
+        shell: python
+        run: |
+          from pathlib import Path
+          import os
+          import xml.etree.ElementTree as ET
+
+          folder = Path("TestResults")
+          folder.mkdir(exist_ok=True)
+          lines = ["## OTS-46 | NFR-04", "Revision: " + os.environ["GITHUB_SHA"], ""]
+          trx = folder / "tests.trx"
+          valid = False
+          if trx.is_file():
+              root = ET.parse(trx)
+              counts = root.find(".//{*}Counters").attrib
+              keys = ("total", "passed", "failed")
+              total, passed, failed = [int(counts.get(k, 0)) for k in keys]
+              rate = f"{100*passed/total:.2f}%" if total else "N/A"
+              lines += [f"Tests: {passed}/{total} passed ({rate}), {failed} failed. Target: 100%."]
+              valid = total > 0 and passed == total and failed == 0
+
+              for test in root.findall(".//{*}UnitTestResult"):
+                  if test.get("outcome") != "Passed":
+                      name = test.get("testName", "?")
+                      lines.append("- " + test.get("outcome", "?") + ": " + name)
+          else:
+              lines.append("No TRX. Inspect the checkout, restore, build and test logs.")
+
+          hits = {}
+          for report in folder.rglob("coverage.cobertura.xml"):
+              for cls in ET.parse(report).iter("class"):
+                  if not cls.get("name", "").startswith("OnlineTechStore.Api.Services."):
+                      continue
+                  for line in cls.findall("./lines/line"):
+                      key = (cls.get("filename"), line.get("number"))
+                      hits[key] = hits.get(key, False) or int(line.get("hits")) > 0
+          covered, count = sum(hits.values()), len(hits)
+          coverage = f"{100*covered/count:.2f}%" if count else "N/A"
+          lines += ["", f"Core lines: {covered}/{count} ({coverage}). Target: >= 80%.",
+                    "Scope: OnlineTechStore.Api.Services.* only. Other namespaces excluded.",
+                    "Files: " + ", ".join(sorted({k[0] for k in hits})),
+                    "Timing: use the build-and-test job duration. Target: < 3 min."]
+          output = "\n".join(lines) + "\n"
+          (folder / "summary.md").write_text(output)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(output)
+          if not valid or not count:
+              raise SystemExit("Tests incomplete, failed or missing core coverage. See summary.")
+
+      - name: Save CI evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: OnlineTechStore/TestResults/
+          if-no-files-found: warn
+
+  delivery-gate-check:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify eligibility for a future deployment
+        run: echo "Checks passed. This job does not deploy."
