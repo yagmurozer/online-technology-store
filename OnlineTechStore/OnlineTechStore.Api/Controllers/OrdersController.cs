@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Mvc;
 using OnlineTechStore.Api.Auth;
 using OnlineTechStore.Api.DTOs;
 using OnlineTechStore.Api.Models.Enums;
@@ -53,8 +54,20 @@ public sealed class OrdersController : ControllerBase
         // Always use the verified caller's identity.
         request.CustomerId = customer.Id;
 
-        var result = await _orderService.PlaceOrderAsync(
-            request, cancellationToken);
+        PlaceOrderResult result;
+        try
+        {
+            result = await _orderService.PlaceOrderAsync(
+                request, cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex) when
+            (ex.Entries.Any(e => e.Entity is OnlineTechStore.Api.Models.Product))
+        {
+            return Conflict(new
+            {
+                error = "Stock changed during checkout. Refresh and try again."
+            });
+        }
 
         if (!result.Success)
         {
@@ -76,6 +89,7 @@ public sealed class OrdersController : ControllerBase
     /// UR-08, SR-06 / OTS-25
     /// </summary>
     [HttpPost("{id:int}/deliver")]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [RequireRole(UserRole.Staff)]
     [ProducesResponseType(typeof(DeliverOrderResponseDto), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(DeliverOrderResponseDto), StatusCodes.Status200OK)]
