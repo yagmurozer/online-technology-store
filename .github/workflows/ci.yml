@@ -89,9 +89,140 @@ jobs:
           path: OnlineTechStore/TestResults/
           if-no-files-found: warn
 
-  delivery-gate-check:
+  # OTS-47: run a disposable rehearsal on this branch and deploy on main.
+  package:
     needs: build-and-test
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/OTS-47-docker-deployment')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      artifact: ${{ steps.bundle.outputs.name }}
     steps:
-      - name: Verify eligibility for a future deployment
-        run: echo "Checks passed. This job does not deploy."
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build once and record the image digest
+        id: bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="online-tech-store-api:$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/package"
+          docker buildx build --platform linux/amd64 --provenance=false \
+            --metadata-file "$RUNNER_TEMP/build.json" --load -t "$image" .
+          cd "$RUNNER_TEMP/package"
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build.json")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker image inspect --format '{{.Id}}' "$image" > image.id
+          printf 'Revision: %s\nImage: %s\nManifest digest: %s\nImage ID: %s\n' \
+            "$GITHUB_SHA" "$image" "$digest" "$(cat image.id)" | tee release.txt
+          cat release.txt >> "$GITHUB_STEP_SUMMARY"
+          docker save -o api.tar "$image"
+          sha256sum api.tar > api.tar.sha256
+          echo "name=ots47-image-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    needs: [build-and-test, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: ots47-${{ github.run_id }}-${{ github.run_attempt }}
+      API_IMAGE: online-tech-store-api:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.package.outputs.artifact }}
+          path: ${{ runner.temp }}/package
+      - name: Verify the package and start isolated SQL Server and API
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          cp "$RUNNER_TEMP/package/release.txt" evidence/
+          echo "Ref: $GITHUB_REF" >> evidence/release.txt
+          (
+            cd "$RUNNER_TEMP/package"
+            sha256sum -c api.tar.sha256
+            docker load -i api.tar
+            test "$(docker image inspect --format '{{.Id}}' "$API_IMAGE")" = "$(cat image.id)"
+          )
+          export MSSQL_SA_PASSWORD="Ot9!$(openssl rand -hex 24)"
+          echo "::add-mask::$MSSQL_SA_PASSWORD"
+          echo "MSSQL_SA_PASSWORD=$MSSQL_SA_PASSWORD" >> "$GITHUB_ENV"
+          docker compose config --quiet
+          docker compose pull db
+          docker compose up -d --no-build --pull never --wait --wait-timeout 240
+          running=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q api)")
+          test "$running" = "$(cat "$RUNNER_TEMP/package/image.id")"
+          echo "Running image ID: $running" >> evidence/release.txt
+      - name: Verify migrations, create and list a product, and check the SQL row
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee evidence/smoke.txt) 2>&1
+          sql() {
+            docker compose exec -T db bash -c 'export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; exec /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -d OnlineTechStoreDb -b -h -1 -W -l 10'
+          }
+          url=http://127.0.0.1:5080/api/products
+          for i in {1..60}; do
+            code=$(curl -s --max-time 4 -o "$RUNNER_TEMP/seed.json" -w '%{http_code}' "$url" || true)
+            if [ "$code" = 200 ]; then break; fi
+            sleep 2
+          done
+          echo "GET catalogue: $code"
+          test "$code" = 200
+          category=$(jq -er 'map(select(.categoryName=="Accessories"))[0].categoryId' "$RUNNER_TEMP/seed.json")
+          staff=$(echo "SET NOCOUNT ON; SELECT Id FROM Users WHERE Name='Sam Staff' AND Role=1;" | sql | tr -d '[:space:]')
+          [[ "$staff" =~ ^[1-9][0-9]*$ && "$category" =~ ^[1-9][0-9]*$ ]]
+          echo "SET NOCOUNT ON; SELECT MigrationId FROM [__EFMigrationsHistory] ORDER BY MigrationId;" | sql | tee evidence/migrations.txt
+          for f in OnlineTechStore/OnlineTechStore.Api/Migrations/[0-9]*.cs; do
+            [[ "$f" == *.Designer.cs ]] && continue
+            grep -Fq "$(basename "$f" .cs)" evidence/migrations.txt
+          done
+          name="OTS-47-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          body=$(jq -nc --arg name "$name" --argjson category "$category" \
+            '{name:$name,price:249.99,stockQuantity:15,categoryId:$category}')
+          code=$(curl -sS --max-time 20 -o "$RUNNER_TEMP/new.json" -w '%{http_code}' \
+            -H "X-User-Id: $staff" -H 'Content-Type: application/json' -d "$body" "$url")
+          echo "POST product: $code"
+          test "$code" = 201
+          id=$(jq -er '.id' "$RUNNER_TEMP/new.json")
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+          code=$(curl -sS --max-time 20 -o "$RUNNER_TEMP/list.json" -w '%{http_code}' "$url")
+          echo "GET after creation: $code"
+          test "$code" = 200
+          jq -e --argjson id "$id" --argjson p "$body" \
+            '[.[] | select(.id==$id and .name==$p.name and .price==$p.price and .stockQuantity==$p.stockQuantity and .categoryId==$p.categoryId)] | length==1' "$RUNNER_TEMP/list.json"
+          rows=$(echo "SET NOCOUNT ON; SELECT COUNT(*) FROM Products WHERE Id=$id AND Name='$name' AND Price=249.99 AND StockQuantity=15 AND CategoryId=$category;" | sql | tr -d '[:space:]')
+          echo "Product ID=$id, name=$name, price=249.99, stock=15, category=$category, SQL matches=$rows"
+          test "$rows" = 1
+          echo "PASS: API and SQL Server agree."
+      - name: Capture sanitized diagnostics before cleanup
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p evidence
+          echo "Deployment checks: ${{ job.status }}" | tee evidence/status.txt
+          if [[ -n "${MSSQL_SA_PASSWORD:-}" ]]; then
+            docker compose ps -a > evidence/containers.txt
+            docker compose logs --no-color api 2>&1 | grep -E 'Applying migration |Now listening on:|Application started\.' | sed "s/$MSSQL_SA_PASSWORD/[REDACTED]/g" > evidence/startup.txt || true
+          fi
+          cat evidence/status.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ots47-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+      - name: Remove only this temporary Compose project
+        if: always()
+        run: |
+          if [ -n "${MSSQL_SA_PASSWORD:-}" ]; then
+            docker compose down --volumes --remove-orphans
+          fi
