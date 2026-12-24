@@ -14,6 +14,7 @@ builder.Services.AddScoped<IProductService, ProductService>();
 
 
 builder.Services.AddScoped<IOrderService, OrderService>();
+builder.Services.AddScoped<ReturnService>();
 
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 // Add services to the container.
