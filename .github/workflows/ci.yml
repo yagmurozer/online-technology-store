@@ -23,6 +23,15 @@ jobs:
 
       - name: Restore
         run: dotnet restore OnlineTechStore.sln
+      - name: OTS-47 controlled fault injection - stock boundary
+        if: github.event_name == 'push' && github.ref == 'refs/heads/OTS-47-docker-deployment'
+        run: |
+          file="OnlineTechStore.Api/Services/OrderService.cs"
+          grep -Fq 'if (totalQuantity > product.StockQuantity)' "$file"
+          sed -i 's/totalQuantity > product\.StockQuantity/totalQuantity >= product.StockQuantity/' "$file"
+          grep -Fq 'if (totalQuantity >= product.StockQuantity)' "$file"
+          echo "Controlled fault injected in the isolated CI workspace."
+
       - name: Build
         run: dotnet build OnlineTechStore.sln -c Release --no-restore
       - name: Test with coverage
