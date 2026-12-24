@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Mvc;
 using OnlineTechStore.Api.Auth;
 using OnlineTechStore.Api.DTOs;
 using OnlineTechStore.Api.Models.Enums;
@@ -27,6 +28,7 @@ public sealed class OrdersController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> PlaceOrder(
         [FromBody] PlaceOrderRequestDto request,
         CancellationToken cancellationToken)
@@ -53,8 +55,20 @@ public sealed class OrdersController : ControllerBase
         // Always use the verified caller's identity.
         request.CustomerId = customer.Id;
 
-        var result = await _orderService.PlaceOrderAsync(
-            request, cancellationToken);
+        PlaceOrderResult result;
+        try
+        {
+            result = await _orderService.PlaceOrderAsync(
+                request, cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex) when
+            (ex.Entries.Any(e => e.Entity is OnlineTechStore.Api.Models.Product))
+        {
+            return Conflict(new
+            {
+                error = "Stock changed during checkout. Refresh and try again."
+            });
+        }
 
         if (!result.Success)
         {
