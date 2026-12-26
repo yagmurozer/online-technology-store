@@ -129,7 +129,7 @@ public sealed class ReturnRequestTddTests
             }
         }
 
-        var cutoff = delivery.AddDays(14);
+        var cutoff = delivery.AddDays(7);
         clock.Now = scenario switch
         {
             "tooEarly" => delivery.AddTicks(-1),
