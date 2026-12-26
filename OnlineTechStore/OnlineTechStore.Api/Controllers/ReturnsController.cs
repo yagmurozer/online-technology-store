@@ -30,6 +30,7 @@ public sealed class ReturnsController : ControllerBase
     [ProducesResponseType(401)]
     [ProducesResponseType(403)]
     [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
     public async Task<IActionResult> RequestReturn(
         [FromBody] CreateReturnDto input, CancellationToken ct)
     {
@@ -42,6 +43,10 @@ public sealed class ReturnsController : ControllerBase
             ReturnOutcome.Created => StatusCode(201,
                 new { returnId = r.Id, status = "Requested" }),
             ReturnOutcome.Missing => NotFound(),
+            ReturnOutcome.Duplicate => Conflict(new
+            {
+                message = "A return already exists for this order item."
+            }),
             ReturnOutcome.Forbidden => StatusCode(403),
             ReturnOutcome.NotDelivered => BadRequest("Delivery required."),
             ReturnOutcome.OutsideWindow => BadRequest("Outside return window."),

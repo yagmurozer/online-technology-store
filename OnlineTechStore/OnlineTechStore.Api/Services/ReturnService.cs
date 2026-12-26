@@ -5,7 +5,7 @@ using OnlineTechStore.Api.Models.Enums;
 
 namespace OnlineTechStore.Api.Services;
 
-public enum ReturnOutcome { Created, Missing, Forbidden, NotDelivered, OutsideWindow }
+public enum ReturnOutcome { Created, Missing, Forbidden, NotDelivered, OutsideWindow, Duplicate }
 
 public sealed record ReturnResult(ReturnOutcome Outcome, int? Id = null);
 
@@ -28,6 +28,8 @@ public sealed class ReturnService
         if (item is null) return new(ReturnOutcome.Missing);
         var order = item.Order;
         if (order.CustomerId != customerId) return new(ReturnOutcome.Forbidden);
+        if (await db.ReturnRequests.AnyAsync(r => r.OrderItemId == itemId, ct))
+            return new(ReturnOutcome.Duplicate);
         if (order.Status != OrderStatus.Delivered ||
             order.DeliveredAt is not DateTime deliveredAt)
             return new(ReturnOutcome.NotDelivered);
@@ -47,7 +49,36 @@ public sealed class ReturnService
             Status = ReturnStatus.Requested
         };
         db.ReturnRequests.Add(row);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsDuplicateReturn(ex, row))
+        {
+            db.Entry(row).State = EntityState.Detached;
+            return new(ReturnOutcome.Duplicate);
+        }
         return new(ReturnOutcome.Created, row.Id);
+    }
+
+    private static bool IsDuplicateReturn(DbUpdateException ex, ReturnRequest row)
+    {
+        if (!ex.Entries.Any(entry => ReferenceEquals(entry.Entity, row)))
+            return false;
+
+        if (ex.InnerException is Microsoft.Data.SqlClient.SqlException sql)
+            return (sql.Number == 2601 || sql.Number == 2627)
+                && sql.Message.Contains("IX_ReturnRequests_OrderItemId",
+                    StringComparison.OrdinalIgnoreCase);
+
+        // SQLite is supplied by the test project only.
+        var error = ex.InnerException;
+        if (error is null ||
+            error.GetType().FullName != "Microsoft.Data.Sqlite.SqliteException")
+            return false;
+        var code = error.GetType().GetProperty("SqliteExtendedErrorCode")?.GetValue(error);
+        return code is 2067 && error.Message.Contains(
+            "UNIQUE constraint failed: ReturnRequests.OrderItemId",
+            StringComparison.OrdinalIgnoreCase);
     }
 }
