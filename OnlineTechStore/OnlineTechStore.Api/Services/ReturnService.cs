@@ -23,7 +23,9 @@ public sealed class ReturnService
     public async Task<ReturnResult> RequestAsync(
         int customerId, int itemId, string reason, CancellationToken ct)
     {
-        var item = await db.OrderItems.Include(i => i.Order)
+        var item = await db.OrderItems
+            .Include(i => i.Order)
+            .Include(i => i.Product).ThenInclude(p => p.Category)
             .SingleOrDefaultAsync(i => i.Id == itemId, ct);
         if (item is null) return new(ReturnOutcome.Missing);
         var order = item.Order;
@@ -35,7 +37,8 @@ public sealed class ReturnService
         // Stored delivery timestamps represent UTC, even when Kind is unspecified.
         var now = clock.GetUtcNow().UtcDateTime;
         var start = DateTime.SpecifyKind(deliveredAt, DateTimeKind.Utc);
-        if (now < start || now - start > TimeSpan.FromDays(14))
+        var days = item.Product.Category.Name == "Accessories" ? 7 : 14;
+        if (now < start || now - start > TimeSpan.FromDays(days))
             return new(ReturnOutcome.OutsideWindow);
 
         var row = new ReturnRequest
