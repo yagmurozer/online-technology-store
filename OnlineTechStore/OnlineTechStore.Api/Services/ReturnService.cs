@@ -9,6 +9,8 @@ public enum ReturnOutcome { Created, Missing, Forbidden, NotDelivered, OutsideWi
 
 public sealed record ReturnResult(ReturnOutcome Outcome, int? Id = null);
 
+public sealed record ReturnStatusDto(int ReturnId, string Status, DateTime UpdatedAt, string? RejectionReason);
+
 public sealed class ReturnService
 {
     private readonly AppDbContext db;
@@ -18,6 +20,25 @@ public sealed class ReturnService
     {
         this.db = db;
         this.clock = clock;
+    }
+
+    public async Task<(ReturnStatusDto? Data, bool Forbidden)> GetStatusAsync(
+        int customerId, int returnId, CancellationToken ct)
+    {
+        var row = await db.ReturnRequests.AsNoTracking()
+            .Where(r => r.Id == returnId)
+            .Select(r => new
+            {
+                r.RequestedByUserId, r.OrderItem.Order.CustomerId, r.Status, r.UpdatedAt,
+                RejectionReason = r.Status == ReturnStatus.Rejected ? r.RejectionReason : null
+            })
+            .SingleOrDefaultAsync(ct);
+        if (row is null) return (null, false);
+        if (row.RequestedByUserId != customerId || row.CustomerId != customerId)
+            return (null, true);
+
+        var utc = DateTime.SpecifyKind(row.UpdatedAt, DateTimeKind.Utc);
+        return (new ReturnStatusDto(returnId, row.Status.ToString(), utc, row.RejectionReason), false);
     }
 
     public async Task<ReturnResult> RequestAsync(
@@ -49,6 +70,7 @@ public sealed class ReturnService
             RequestedByUserId = customerId,
             Reason = reason.Trim(),
             RequestedAt = now,
+            UpdatedAt = now,
             Status = ReturnStatus.Requested
         };
         db.ReturnRequests.Add(row);

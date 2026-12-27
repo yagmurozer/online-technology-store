@@ -23,6 +23,25 @@ public sealed class ReturnsController : ControllerBase
     private readonly ReturnService service;
     public ReturnsController(ReturnService service) => this.service = service;
 
+    [HttpGet("{returnId:int}")]
+    [RequireRole(UserRole.Customer)]
+    [ProducesResponseType(typeof(ReturnStatusDto), 200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    public async Task<IActionResult> GetStatus(int returnId, CancellationToken ct)
+    {
+        if (HttpContext.Items[AuthConstants.CurrentUserItemKey] is not User user)
+            return Unauthorized();
+        if (returnId <= 0) return BadRequest();
+
+        var result = await service.GetStatusAsync(user.Id, returnId, ct);
+        if (result.Forbidden) return StatusCode(403);
+        if (result.Data is null) return NotFound();
+        return Ok(result.Data);
+    }
+
     [HttpPost]
     [RequireRole(UserRole.Customer)]
     [ProducesResponseType(201)]
