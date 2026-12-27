@@ -25,6 +25,12 @@ namespace OnlineTechStore.Api.Models
 
         public DateTime RequestedAt { get; set; }
 
+        public DateTime UpdatedAt { get; set; }
+
+        public string? RejectionReason { get; set; }
+
+        public DateTime? CompletedAt { get; set; }
+
         public int? DecidedByStaffId { get; set; }
 
         public User? DecidedByStaff { get; set; }
