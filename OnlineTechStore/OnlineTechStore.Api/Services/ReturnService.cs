@@ -11,6 +11,13 @@ public sealed record ReturnResult(ReturnOutcome Outcome, int? Id = null);
 
 public sealed record ReturnStatusDto(int ReturnId, string Status, DateTime UpdatedAt, string? RejectionReason);
 
+public sealed record StaffReturnDto(int ReturnId, int OrderItemId, string ProductName,
+    int Quantity, string Reason, string Status);
+
+public enum DecisionOutcome { Saved, Invalid, Missing, Conflict }
+
+public sealed record DecisionResult(DecisionOutcome Outcome, ReturnStatus? Status = null);
+
 public sealed class ReturnService
 {
     private readonly AppDbContext db;
@@ -22,6 +29,60 @@ public sealed class ReturnService
         this.clock = clock;
     }
 
+    public async Task<List<StaffReturnDto>> ListActionableAsync(CancellationToken ct)
+    {
+        var rows = await db.ReturnRequests.AsNoTracking()
+            .Where(r => r.Status == ReturnStatus.Requested || r.Status == ReturnStatus.Approved)
+            .OrderBy(r => r.Id)
+            .Select(r => new
+            {
+                r.Id,
+                r.OrderItemId,
+                r.OrderItem.Product.Name,
+                r.OrderItem.Quantity,
+                r.Reason,
+                r.Status
+            })
+            .ToListAsync(ct);
+        return rows.Select(r => new StaffReturnDto(r.Id, r.OrderItemId, r.Name,
+            r.Quantity, r.Reason, r.Status.ToString())).ToList();
+    }
+
+    public async Task<DecisionResult> DecideAsync(int staffId, int returnId,
+        string? decision, string? rejectionReason, CancellationToken ct)
+    {
+        if (returnId <= 0) return new(DecisionOutcome.Invalid);
+        ReturnStatus next;
+        string? reason = rejectionReason?.Trim();
+        switch (decision)
+        {
+            case "approve" when string.IsNullOrEmpty(reason):
+                next = ReturnStatus.Approved;
+                reason = null;
+                break;
+            case "reject" when !string.IsNullOrEmpty(reason):
+                next = ReturnStatus.Rejected;
+                break;
+            default:
+                return new(DecisionOutcome.Invalid);
+        }
+
+        var now = clock.GetUtcNow().UtcDateTime;
+        // A single conditional UPDATE prevents a second writer from replacing the decision.
+        var count = await db.ReturnRequests
+            .Where(r => r.Id == returnId && r.Status == ReturnStatus.Requested)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, next)
+                .SetProperty(r => r.DecidedByStaffId, (int?)staffId)
+                .SetProperty(r => r.DecidedAt, (DateTime?)now)
+                .SetProperty(r => r.UpdatedAt, now)
+                .SetProperty(r => r.RejectionReason, reason), ct);
+
+        if (count == 1) return new(DecisionOutcome.Saved, next);
+        var exists = await db.ReturnRequests.AnyAsync(r => r.Id == returnId, ct);
+        return new(exists ? DecisionOutcome.Conflict : DecisionOutcome.Missing);
+    }
+
     public async Task<(ReturnStatusDto? Data, bool Forbidden)> GetStatusAsync(
         int customerId, int returnId, CancellationToken ct)
     {
@@ -29,7 +90,10 @@ public sealed class ReturnService
             .Where(r => r.Id == returnId)
             .Select(r => new
             {
-                r.RequestedByUserId, r.OrderItem.Order.CustomerId, r.Status, r.UpdatedAt,
+                r.RequestedByUserId,
+                r.OrderItem.Order.CustomerId,
+                r.Status,
+                r.UpdatedAt,
                 RejectionReason = r.Status == ReturnStatus.Rejected ? r.RejectionReason : null
             })
             .SingleOrDefaultAsync(ct);
