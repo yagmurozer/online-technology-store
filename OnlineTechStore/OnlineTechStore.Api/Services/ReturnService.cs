@@ -29,6 +29,62 @@ public sealed class ReturnService
         this.clock = clock;
     }
 
+    public enum CompletionOutcome { Saved, Missing, Conflict }
+
+    public sealed record CompletionReceipt(int ReturnId, string Status,
+        bool RestockEligible, int RestoredQuantity, int StockQuantity, DateTime CompletedAt);
+
+    public async Task<(CompletionOutcome Outcome, CompletionReceipt? Data)> CompleteAsync(
+        int returnId, bool eligible, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var now = clock.GetUtcNow().UtcDateTime;
+
+        // Only one writer can claim the Approved row in this transaction.
+        var claimed = await db.ReturnRequests
+            .Where(r => r.Id == returnId && r.Status == ReturnStatus.Approved)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, ReturnStatus.Completed)
+                .SetProperty(r => r.RestockEligible, eligible)
+                .SetProperty(r => r.CompletedAt, (DateTime?)now)
+                .SetProperty(r => r.UpdatedAt, now), ct);
+
+        if (claimed == 0)
+        {
+            var exists = await db.ReturnRequests.AnyAsync(r => r.Id == returnId, ct);
+            await tx.RollbackAsync(ct);
+            return (exists ? CompletionOutcome.Conflict : CompletionOutcome.Missing, null);
+        }
+
+        var item = await db.ReturnRequests.AsNoTracking()
+            .Where(r => r.Id == returnId)
+            .Select(r => new { r.OrderItem.ProductId, r.OrderItem.Quantity })
+            .SingleAsync(ct);
+        var restored = eligible ? item.Quantity : 0;
+
+        if (eligible)
+        {
+            // Advance the same version used by checkout to detect stale stock reads.
+            var changed = await db.Products
+                .Where(p => p.Id == item.ProductId &&
+                            p.StockQuantity <= int.MaxValue - restored)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(p => p.StockQuantity, p => p.StockQuantity + restored)
+                    .SetProperty(p => p.Version, p => p.Version + 1), ct);
+            if (changed != 1)
+            {
+                await tx.RollbackAsync(ct);
+                return (CompletionOutcome.Conflict, null);
+            }
+        }
+
+        var stock = await db.Products.AsNoTracking()
+            .Where(p => p.Id == item.ProductId)
+            .Select(p => p.StockQuantity).SingleAsync(ct);
+        await tx.CommitAsync(ct);
+        return (CompletionOutcome.Saved, new CompletionReceipt(returnId,
+            ReturnStatus.Completed.ToString(), eligible, restored, stock, now));
+    }
     public async Task<List<StaffReturnDto>> ListActionableAsync(CancellationToken ct)
     {
         var rows = await db.ReturnRequests.AsNoTracking()
