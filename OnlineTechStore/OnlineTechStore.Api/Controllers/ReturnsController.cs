@@ -25,6 +25,38 @@ public sealed class ReturnsController : ControllerBase
     private readonly ReturnService service;
     public ReturnsController(ReturnService service) => this.service = service;
 
+    public sealed class CompleteReturnInput
+    {
+        public bool? RestockEligible { get; set; }
+    }
+
+    [HttpPost("{returnId:int}/complete")]
+    [RequireRole(UserRole.Staff)]
+    [ProducesResponseType(typeof(ReturnService.CompletionReceipt), 200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public async Task<IActionResult> CompleteReturn(int returnId,
+        [FromBody] CompleteReturnInput input, CancellationToken ct)
+    {
+        if (returnId <= 0 || input.RestockEligible is not bool eligible)
+            return BadRequest(new { message = "Provide a positive return ID and an explicit restockEligible value." });
+
+        var result = await service.CompleteAsync(returnId, eligible, ct);
+        return result.Outcome switch
+        {
+            ReturnService.CompletionOutcome.Saved => Ok(result.Data),
+            ReturnService.CompletionOutcome.Missing => NotFound(),
+            ReturnService.CompletionOutcome.Conflict => Conflict(new
+            {
+                message = "Cannot complete this return. Check approval and available stock capacity."
+            }),
+            _ => throw new InvalidOperationException()
+        };
+    }
+
     [HttpGet("actionable")]
     [RequireRole(UserRole.Staff)]
     [ProducesResponseType(typeof(List<StaffReturnDto>), 200)]
