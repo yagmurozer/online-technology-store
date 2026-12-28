@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Online Technology Store</title>
+<link rel="stylesheet" href="styles.css">
+<script defer src="customer.js"></script>
+</head>
+<body>
+<header><div class="wrap row">
+<strong class="brand"><span>OTS</span> Online Technology Store</strong>
+<form id="identity" class="row">
+<label for="user">Demo customer ID</label>
+<input id="user" type="number" min="1" max="2147483647" required>
+<button>Connect</button>
+</form>
+<div id="session" class="row" hidden><strong id="name"></strong><button id="leave" class="light">Disconnect</button></div>
+</div></header>
+<main class="wrap">
+<nav class="row" aria-label="Store">
+<button id="shop" aria-pressed="true">Catalogue</button>
+<button id="history" aria-pressed="false">Purchases &amp; returns</button>
+<button class="light" id="refresh">Refresh</button>
+</nav>
+<p id="message" role="status" tabindex="-1" hidden></p>
+<section id="catalogue">
+<div class="layout">
+<div>
+<div class="row heading"><h1>Shop technology</h1><select id="filter" aria-label="Filter by category"><option>All categories</option></select></div>
+<div id="products" class="grid"></div>
+</div>
+<aside><div class="row"><h2>Your basket</h2><b id="count"></b></div>
+<div id="basket"></div>
+<div class="row total"><strong>Subtotal</strong><strong id="sum"></strong></div>
+<button id="checkout" disabled>Place order</button>
+<small>Simulated payment. No money will be taken. The store checks prices and stock at checkout.</small>
+</aside>
+</div>
+</section>
+<section id="orders" hidden><h1>Purchases &amp; returns</h1>
+<p>Choose a delivered item to request a return. The store checks the deadline when you submit.</p>
+<div id="lines" class="grid"></div></section>
+</main>
+</body>
+</html>
