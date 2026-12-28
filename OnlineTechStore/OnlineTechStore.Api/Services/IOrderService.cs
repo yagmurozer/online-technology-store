@@ -9,4 +9,7 @@ public interface IOrderService
 {
     Task<PlaceOrderResult> PlaceOrderAsync(PlaceOrderRequestDto request, CancellationToken cancellationToken = default);
     Task<DeliverOrderResult> DeliverOrderAsync(int orderId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<CustomerPurchaseDto>> GetCustomerPurchasesAsync(
+    int customerId,
+    CancellationToken cancellationToken = default);
 }

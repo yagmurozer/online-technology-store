@@ -22,6 +22,53 @@ public sealed class OrderService : IOrderService
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
+    /// <summary>
+    /// Retrieves purchase history belonging to the verified customer.
+    /// Historical prices and inactive products remain accessible.
+    /// </summary>
+    public async Task<IReadOnlyList<CustomerPurchaseDto>>
+        GetCustomerPurchasesAsync(
+            int customerId,
+            CancellationToken cancellationToken = default)
+    {
+        var rows = await _dbContext.OrderItems
+            .AsNoTracking()
+            .Where(item => item.Order.CustomerId == customerId)
+            .OrderByDescending(item => item.Order.OrderedAt)
+            .ThenByDescending(item => item.Id)
+            .Select(item => new
+            {
+                item.OrderId,
+                OrderItemId = item.Id,
+                item.ProductId,
+                ProductName = item.Product.Name,
+                item.Quantity,
+                item.UnitPrice,
+                OrderStatus = item.Order.Status,
+                item.Order.OrderedAt,
+                item.Order.DeliveredAt,
+                ReturnId = item.ReturnRequest == null
+                    ? (int?)null
+                    : item.ReturnRequest.Id
+            })
+            .ToListAsync(cancellationToken);
+
+        return rows.Select(item => new CustomerPurchaseDto(
+            item.OrderId,
+            item.OrderItemId,
+            item.ProductId,
+            item.ProductName,
+            item.Quantity,
+            item.UnitPrice,
+            item.OrderStatus.ToString(),
+            DateTime.SpecifyKind(item.OrderedAt, DateTimeKind.Utc),
+            item.DeliveredAt.HasValue
+                ? DateTime.SpecifyKind(
+                    item.DeliveredAt.Value, DateTimeKind.Utc)
+                : null,
+            item.ReturnId
+        )).ToList();
+    }
     public async Task<PlaceOrderResult> PlaceOrderAsync(
         PlaceOrderRequestDto request,
         CancellationToken cancellationToken = default)
@@ -166,6 +213,11 @@ public sealed class OrderService : IOrderService
                 return $"Product with ID {productId} was not found.";
             }
 
+            // Inactive products cannot be purchased through direct API requests.
+            if (!product.IsActive)
+            {
+                return $"Product '{product.Name}' is no longer available for purchase.";
+            }
             if (totalQuantity > product.StockQuantity)
             {
                 return $"Insufficient stock for product '{product.Name}'. Available: {product.StockQuantity}, requested: {totalQuantity}.";

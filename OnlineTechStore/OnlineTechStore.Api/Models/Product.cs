@@ -14,6 +14,7 @@ namespace OnlineTechStore.Api.Models
 
         [Range(0, int.MaxValue)]
         public int StockQuantity { get; set; }
+        public bool IsActive { get; set; } = true;
 
         public int CategoryId { get; set; }
 

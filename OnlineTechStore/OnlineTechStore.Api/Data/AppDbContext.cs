@@ -35,6 +35,10 @@ public class AppDbContext : DbContext
             // Fixed precision for monetary values to avoid rounding/truncation warnings in SQL Server
             entity.Property(p => p.Price).HasPrecision(18, 2);
 
+            // Existing and newly created products are active by default.
+            entity.Property(p => p.IsActive)
+                .HasDefaultValue(true);
+
             // Optimistic concurrency token used to prevent overselling on simultaneous orders (SR-02 / OTS-13)
             entity.Property(p => p.Version).IsConcurrencyToken();
 
