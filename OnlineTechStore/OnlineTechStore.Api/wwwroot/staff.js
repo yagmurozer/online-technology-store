@@ -327,6 +327,14 @@
             el("prod-price").focus();
             return;
         }
+        if (!el("prod-price").validity.valid) {
+            notify(
+                "Product price must be at least 0.01 and have at most two decimal places.",
+                true
+            );
+            el("prod-price").focus();
+            return;
+        }
         if (!stockRaw || !Number.isInteger(stockVal) || stockVal < 0) {
             notify("Initial stock quantity must be zero or a positive whole number.", true);
             el("prod-stock").focus();
