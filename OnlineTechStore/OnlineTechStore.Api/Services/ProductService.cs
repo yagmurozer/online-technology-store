@@ -61,6 +61,12 @@ public sealed class ProductService : IProductService
             return CreateProductResult.Fail("Product price must be greater than zero.");
         }
 
+        if (request.Price != decimal.Round(request.Price, 2))
+        {
+            return CreateProductResult.Fail(
+                "Product price must have at most two decimal places.");
+        }
+
         if (request.StockQuantity < 0)
         {
             return CreateProductResult.Fail("Stock quantity cannot be negative.");

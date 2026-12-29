@@ -46,20 +46,19 @@ async function run(task) {
         if (!el("message").hidden) el("message").focus();
     }
 }
-async function api(path, body, id = customer) {
+async function api(path, body, id = customer, method = body !== undefined ? "POST" : "GET") {
     const headers = {};
     if (id != null) headers["X-User-Id"] = String(id);
-    if (body) headers["Content-Type"] = "application/json";
+    if (body !== undefined) headers["Content-Type"] = "application/json";
     let response, raw;
     try {
-        response = await fetch("/api/" + path, {
-            headers, method: body ? "POST" : "GET", body: JSON.stringify(body),
-            cache: "no-store", signal: AbortSignal.timeout(20000)
-        });
+        const init = { headers, method, cache: "no-store", signal: AbortSignal.timeout(20000) };
+        if (body !== undefined) init.body = JSON.stringify(body);
+        response = await fetch("/api/" + path, init);
         raw = await response.text();
     } catch {
         if (path === "demo/login") throw new Error("Cannot reach the store. Try signing in again.");
-        throw new Error(body ? "Could not confirm the result. Check purchases before retrying." :
+        throw new Error(method === "POST" ? "Could not confirm the result. Refresh before retrying." :
             "Cannot reach the store. Check the connection and refresh.");
     }
     let data;
@@ -67,16 +66,16 @@ async function api(path, body, id = customer) {
     if (!response.ok) {
         const fallback = {
             400: "Check the submitted values.", 401: "Sign in with a demo account.",
-            403: "This action requires the correct customer account.", 404: "Record not found.",
+            403: "This action is not permitted for your account role.", 404: "Record not found.",
             409: "The record changed. Refresh before trying again."
         };
         const plain = response.headers.get("content-type")?.includes("text/plain") && raw.length < 250 ? raw : "";
         const message = response.status >= 500 ? "Store error. Refresh before retrying." :
             data?.error || data?.message || Object.values(data?.errors || {}).flat().join(" ") ||
             plain || (typeof data === "string" && data) || fallback[response.status] || "Request failed.";
-        throw Object.assign(new Error(response.status + " · " + message), { status: response.status });
+        throw Object.assign(new Error(response.status + " · " + message), { status: response.status, data });
     }
-    if (data == null) throw new Error("Unexpected response. Refresh purchases before retrying.");
+    if (data == null) throw new Error("Unexpected response. Refresh before retrying.");
     return data;
 }
 function view(history) {
@@ -106,6 +105,7 @@ function disconnect() {
     products = [];
     for (const id of ["user", "password", "search", "filter"]) el(id).value = "";
     for (const id of ["products", "lines", "queue"]) el(id).replaceChildren();
+    window.otsApp?.resetStaff?.();
     hidePassword();
     basket();
     view(false);
@@ -117,18 +117,24 @@ el("reveal").onclick = () => {
 };
 el("leave").onclick = () => run(disconnect);
 
-// OTS-53 can replace this read-only view with the staff workflow.
+window.otsApp = {
+    el,
+    node,
+    row,
+    action,
+    price,
+    utc,
+    notify,
+    run,
+    api,
+    disconnect,
+    getStaffId: () => staffId,
+    refreshStaff: null,
+    resetStaff: null
+};
+
 async function staffPreview() {
-    const queue = el("queue");
-    queue.replaceChildren();
-    const items = await api("returns/actionable", undefined, staffId);
-    if (!items.length) queue.append(node("p", "No returns awaiting action."));
-    for (const item of items) {
-        const card = node("article");
-        card.append(node("span", "Return #" + item.returnId + " · " + item.status, "tag"),
-            node("h3", item.productName), node("p", "Quantity: " + item.quantity), node("p", item.reason));
-        queue.append(card);
-    }
+    if (window.otsApp.refreshStaff) return window.otsApp.refreshStaff();
 }
 el("reload").onclick = () => run(staffPreview);
 el("identity").onsubmit = event => {

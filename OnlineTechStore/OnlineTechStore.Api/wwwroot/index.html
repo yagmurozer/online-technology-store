@@ -6,6 +6,7 @@
     <title>Online Technology Store</title>
     <link rel="stylesheet" href="styles.css">
     <script defer src="customer.js"></script>
+    <script defer src="staff.js"></script>
 </head>
 <body>
     <header>
@@ -61,8 +62,57 @@
             </form>
         </section>
         <section id="staff" hidden>
-            <div class="row"><h1>Staff workspace</h1><button id="reload">Refresh</button></div>
-            <h2>Returns awaiting action</h2><p>Read-only preview</p><div id="queue" class="grid"></div>
+            <div class="row heading">
+                <div>
+                    <div class="eyebrow">Staff operations</div>
+                    <h1>Staff workspace</h1>
+                </div>
+                <button class="light" id="reload" type="button">Refresh</button>
+            </div>
+
+            <div class="staff-forms">
+                <article class="staff-card">
+                    <h2>Create product</h2>
+                    <p class="muted">Add a new active product to the catalogue.</p>
+                    <form id="create-product-form" class="staff-form" novalidate>
+                        <label for="prod-name">Product name</label>
+                        <input id="prod-name" type="text" required maxlength="150" placeholder="e.g. USB-C Dock">
+                        <label for="prod-price">Price (TRY)</label>
+                        <input id="prod-price" type="number" min="0.01" step="0.01" required placeholder="e.g. 100.00">
+                        <label for="prod-stock">Initial stock quantity</label>
+                        <input id="prod-stock" type="number" min="0" step="1" required placeholder="e.g. 10">
+                        <label for="prod-category">Category</label>
+                        <select id="prod-category" required>
+                            <option value="">Loading categories...</option>
+                        </select>
+                        <div id="prod-category-fallback-wrap" hidden>
+                            <label for="prod-category-fallback">Category ID</label>
+                            <input id="prod-category-fallback" type="number" min="1" step="1" placeholder="e.g. 1">
+                        </div>
+                        <button type="submit">Create product</button>
+                    </form>
+                </article>
+
+                <article class="staff-card">
+                    <h2>Mark order as delivered</h2>
+                    <p class="muted">Record simulated delivery for a placed order. Repeat delivery returns HTTP 409 and preserves the original UTC timestamp.</p>
+                    <form id="deliver-form" class="staff-form" novalidate>
+                        <label for="deliver-order-id">Order ID</label>
+                        <input id="deliver-order-id" type="number" min="1" step="1" required placeholder="e.g. 1">
+                        <button type="submit">Mark as delivered</button>
+                    </form>
+                    <div id="delivery-result" class="staff-receipt" hidden></div>
+                </article>
+            </div>
+
+            <h2>Returns awaiting action</h2>
+            <p class="muted">Approve or reject requested returns (reason required for rejection), and complete approved returns with an explicit restock choice.</p>
+            <div id="completion-receipt" class="staff-receipt" hidden></div>
+            <div id="queue" class="grid"></div>
+
+            <h2>Active catalogue &amp; stock</h2>
+            <p class="muted">Live products and stock quantities loaded from the store API.</p>
+            <div id="staff-products" class="grid"></div>
         </section>
         <div id="store" hidden>
             <nav class="row" aria-label="Store">
