@@ -166,8 +166,10 @@ public sealed class StaffWebInterfaceTests(ITestOutputHelper output)
         Assert.Contains("#staff", await css.Content.ReadAsStringAsync());
 
         using var customerJs = await client.GetAsync("/customer.js");
+        var cjs = await customerJs.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, customerJs.StatusCode);
-        Assert.Contains("window.otsApp", await customerJs.Content.ReadAsStringAsync());
+        Assert.Contains("window.otsApp", cjs);
+        Assert.Contains("staffPreview", cjs);
 
         using var staffJs = await client.GetAsync("/staff.js");
         var js = await staffJs.Content.ReadAsStringAsync();
@@ -177,6 +179,8 @@ public sealed class StaffWebInterfaceTests(ITestOutputHelper output)
         Assert.Contains("/complete", js);
         Assert.Contains("/deliver", js);
         Assert.Contains("\"products\"", js);
+        Assert.Contains("Select Yes or No...", js);
+        Assert.Contains("handleConflictRefresh", js);
 
         output.WriteLine("Verified static delivery of /, /styles.css, /customer.js, and /staff.js.");
     }
@@ -337,15 +341,20 @@ public sealed class StaffWebInterfaceTests(ITestOutputHelper output)
         });
         Assert.Equal(HttpStatusCode.BadRequest, badReject.StatusCode);
 
-        // 8. Staff approves return
+        // 8. Staff approves return (omitting rejectionReason) and repeat decision returns 409 Conflict
         using var approveResp = await staffClient.PostAsJsonAsync($"/api/returns/{returnId}/decision", new
         {
-            decision = "approve",
-            rejectionReason = (string?)null
+            decision = "approve"
         });
         Assert.Equal(HttpStatusCode.OK, approveResp.StatusCode);
 
-        // 9. Staff completes approved return with restockEligible=true (OTS-17 / SR-04)
+        using var duplicateApprove = await staffClient.PostAsJsonAsync($"/api/returns/{returnId}/decision", new
+        {
+            decision = "approve"
+        });
+        Assert.Equal(HttpStatusCode.Conflict, duplicateApprove.StatusCode);
+
+        // 9. Staff completes approved return with restockEligible=true (OTS-17 / SR-04) and repeat returns 409
         using var completeResp = await staffClient.PostAsJsonAsync($"/api/returns/{returnId}/complete", new
         {
             restockEligible = true
@@ -356,6 +365,12 @@ public sealed class StaffWebInterfaceTests(ITestOutputHelper output)
         Assert.True(receipt.RootElement.GetProperty("restockEligible").GetBoolean());
         Assert.Equal(2, receipt.RootElement.GetProperty("restoredQuantity").GetInt32());
         Assert.Equal(5, receipt.RootElement.GetProperty("stockQuantity").GetInt32());
+
+        using var duplicateComplete = await staffClient.PostAsJsonAsync($"/api/returns/{returnId}/complete", new
+        {
+            restockEligible = true
+        });
+        Assert.Equal(HttpStatusCode.Conflict, duplicateComplete.StatusCode);
 
         // 10. Catalogue reflects restored stock = 5
         using var catalogueResp = await anon.GetAsync("/api/products");

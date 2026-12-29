@@ -4,26 +4,11 @@
     if (!app) return;
 
     const { el, node, row, action, price, utc, notify, run, api, getStaffId } = app;
-    let activeTab = "returns";
 
     function requireStaffId() {
         const id = getStaffId();
         if (!id) throw new Error("Sign in with a Staff account to continue.");
         return id;
-    }
-
-    function setTab(tab) {
-        activeTab = tab;
-        const panels = {
-            returns: ["staff-tab-returns", "staff-panel-returns"],
-            delivery: ["staff-tab-delivery", "staff-panel-delivery"],
-            products: ["staff-tab-products", "staff-panel-products"]
-        };
-        for (const [key, [tabId, panelId]] of Object.entries(panels)) {
-            const active = key === tab;
-            el(tabId).setAttribute("aria-pressed", String(active));
-            el(panelId).hidden = !active;
-        }
     }
 
     function renderReceipt(containerId, headingText, badgeClass, lines) {
@@ -40,17 +25,36 @@
         box.hidden = true;
     }
 
+    async function handleConflictRefresh(error, refreshProducts = false) {
+        if (error.status !== 409) throw error;
+        try {
+            if (refreshProducts) {
+                await Promise.all([loadReturns(), loadStaffProducts()]);
+            } else {
+                await loadReturns();
+            }
+        } catch {
+            notify(error.message + " Refresh failed. Use Refresh.", true);
+            return;
+        }
+        notify(error.message + " Returns queue refreshed.", true);
+    }
+
     function buildRequestedActions(card, item) {
         const approveBtn = action("Approve return", () => run(async () => {
             const staffId = requireStaffId();
-            const result = await api(
-                "returns/" + item.returnId + "/decision",
-                { decision: "approve", rejectionReason: null },
-                staffId,
-                "POST"
-            );
-            await loadReturns();
-            notify("Return #" + result.returnId + " approved. Ready for completion.");
+            try {
+                const result = await api(
+                    "returns/" + item.returnId + "/decision",
+                    { decision: "approve" },
+                    staffId,
+                    "POST"
+                );
+                await loadReturns();
+                notify("Return #" + result.returnId + " approved. Ready for completion.");
+            } catch (error) {
+                await handleConflictRefresh(error);
+            }
         }));
 
         card.append(row(approveBtn));
@@ -82,14 +86,18 @@
             }
             run(async () => {
                 const staffId = requireStaffId();
-                const result = await api(
-                    "returns/" + item.returnId + "/decision",
-                    { decision: "reject", rejectionReason: trimmed },
-                    staffId,
-                    "POST"
-                );
-                await loadReturns();
-                notify("Return #" + result.returnId + " rejected.");
+                try {
+                    const result = await api(
+                        "returns/" + item.returnId + "/decision",
+                        { decision: "reject", rejectionReason: trimmed },
+                        staffId,
+                        "POST"
+                    );
+                    await loadReturns();
+                    notify("Return #" + result.returnId + " rejected.");
+                } catch (error) {
+                    await handleConflictRefresh(error);
+                }
             });
         };
 
@@ -97,43 +105,69 @@
     }
 
     function buildApprovedActions(card, item) {
-        const section = node("div", null, "staff-divider");
-        section.append(node("p", "Complete approved return and record restock eligibility:", "staff-meta"));
+        const completeForm = node("form", null, "staff-form staff-divider");
+        completeForm.noValidate = true;
 
-        async function completeReturn(restockEligible) {
-            const staffId = requireStaffId();
-            const receipt = await api(
-                "returns/" + item.returnId + "/complete",
-                { restockEligible },
-                staffId,
-                "POST"
-            );
-            renderReceipt(
-                "completion-receipt",
-                "Return #" + receipt.returnId + " · " + receipt.status,
-                "notice status-completed",
-                [
-                    "Product: " + item.productName,
-                    "Restock eligible: " + (receipt.restockEligible ? "Yes" : "No"),
-                    "Restored quantity: +" + receipt.restoredQuantity,
-                    "Resulting product stock: " + receipt.stockQuantity,
-                    "Completed at: " + utc(receipt.completedAt)
-                ]
-            );
-            await Promise.all([loadReturns(), loadStaffProducts()]);
-            notify(
-                "Return #" + receipt.returnId + " completed. Restored: +" + receipt.restoredQuantity +
-                " · Resulting stock: " + receipt.stockQuantity + "."
-            );
-        }
+        const selectId = "restock-choice-" + item.returnId;
+        const label = node("label", "Restock eligible (required)");
+        label.htmlFor = selectId;
 
-        const actions = node("div", null, "staff-actions");
-        actions.append(
-            action("Complete & restock", () => run(() => completeReturn(true))),
-            action("Complete (no restock)", () => run(() => completeReturn(false)), "light")
+        const choice = node("select");
+        choice.id = selectId;
+        choice.required = true;
+        choice.append(
+            new Option("Select Yes or No...", ""),
+            new Option("Yes — restore units to stock", "true"),
+            new Option("No — do not restore stock", "false")
         );
-        section.append(actions);
-        card.append(section);
+
+        const completeBtn = node("button", "Complete return");
+        completeBtn.type = "submit";
+
+        completeForm.append(label, choice, completeBtn);
+        completeForm.onsubmit = event => {
+            event.preventDefault();
+            const selected = choice.value;
+            if (selected !== "true" && selected !== "false") {
+                notify("Select Yes or No for restock eligibility before completing return #" + item.returnId + ".", true);
+                choice.focus();
+                return;
+            }
+            const restockEligible = selected === "true";
+
+            run(async () => {
+                const staffId = requireStaffId();
+                try {
+                    const receipt = await api(
+                        "returns/" + item.returnId + "/complete",
+                        { restockEligible },
+                        staffId,
+                        "POST"
+                    );
+                    renderReceipt(
+                        "completion-receipt",
+                        "Return #" + receipt.returnId + " · " + receipt.status,
+                        "notice status-completed",
+                        [
+                            "Product: " + item.productName,
+                            "Restock eligible: " + (receipt.restockEligible ? "Yes" : "No"),
+                            "Restored quantity: +" + receipt.restoredQuantity,
+                            "Resulting product stock: " + receipt.stockQuantity,
+                            "Completed at: " + utc(receipt.completedAt)
+                        ]
+                    );
+                    await Promise.all([loadReturns(), loadStaffProducts()]);
+                    notify(
+                        "Return #" + receipt.returnId + " completed. Restored: +" + receipt.restoredQuantity +
+                        " · Resulting stock: " + receipt.stockQuantity + "."
+                    );
+                } catch (error) {
+                    await handleConflictRefresh(error, true);
+                }
+            });
+        };
+
+        card.append(completeForm);
     }
 
     async function loadReturns() {
@@ -240,7 +274,7 @@
         run(async () => {
             const staffId = requireStaffId();
             try {
-                const result = await api("orders/" + orderId + "/deliver", undefined, staffId, "POST");
+                const result = await api("Orders/" + orderId + "/deliver", undefined, staffId, "POST");
                 el("deliver-order-id").value = "";
                 renderReceipt(
                     "delivery-result",
@@ -250,7 +284,7 @@
                 );
                 notify("Order #" + result.orderId + " marked as Delivered at " + utc(result.deliveredAt) + ".");
             } catch (error) {
-                if (error.status === 409 && error.data?.deliveredAt) {
+                if (error.status === 409 && error.data?.alreadyDelivered && error.data?.deliveredAt) {
                     const preserved = utc(error.data.deliveredAt);
                     renderReceipt(
                         "delivery-result",
@@ -328,40 +362,11 @@
         });
     };
 
-    el("staff-tab-returns").onclick = () => run(async () => {
-        setTab("returns");
-        await loadReturns();
-    });
-    el("staff-tab-delivery").onclick = () => run(async () => {
-        setTab("delivery");
-    });
-    el("staff-tab-products").onclick = () => run(async () => {
-        setTab("products");
-        await loadStaffProducts();
-    });
-
-    el("reload").onclick = () => run(async () => {
-        if (activeTab === "returns") {
-            await loadReturns();
-            notify("Returns queue refreshed.");
-        } else if (activeTab === "products") {
-            await loadStaffProducts();
-            notify("Catalogue and stock refreshed.");
-        } else {
-            await Promise.all([loadReturns(), loadStaffProducts()]);
-            notify("Staff workspace refreshed.");
-        }
-    });
-
-    app.onStaffEnter = async () => {
-        setTab("returns");
-        clearReceipt("completion-receipt");
-        clearReceipt("delivery-result");
+    app.refreshStaff = async () => {
         await Promise.all([loadReturns(), loadStaffProducts()]);
     };
 
-    app.onStaffReset = () => {
-        setTab("returns");
+    app.resetStaff = () => {
         clearReceipt("completion-receipt");
         clearReceipt("delivery-result");
         el("staff-products").replaceChildren();

@@ -105,7 +105,7 @@ function disconnect() {
     products = [];
     for (const id of ["user", "password", "search", "filter"]) el(id).value = "";
     for (const id of ["products", "lines", "queue"]) el(id).replaceChildren();
-    window.otsApp?.onStaffReset?.();
+    window.otsApp?.resetStaff?.();
     hidePassword();
     basket();
     view(false);
@@ -129,10 +129,14 @@ window.otsApp = {
     api,
     disconnect,
     getStaffId: () => staffId,
-    onStaffEnter: null,
-    onStaffReset: null
+    refreshStaff: null,
+    resetStaff: null
 };
 
+async function staffPreview() {
+    if (window.otsApp.refreshStaff) return window.otsApp.refreshStaff();
+}
+el("reload").onclick = () => run(staffPreview);
 el("identity").onsubmit = event => {
     event.preventDefault();
     return run(async () => {
@@ -145,7 +149,7 @@ el("identity").onsubmit = event => {
         if (!Number.isInteger(account.userId) || account.userId < 1 ||
             !["Customer", "Staff"].includes(account.role)) throw new Error("Invalid demo account response.");
         showAccount(account);
-        if (staffId) return window.otsApp.onStaffEnter?.();
+        if (staffId) return staffPreview();
         view(false);
         await catalogue();
     });
