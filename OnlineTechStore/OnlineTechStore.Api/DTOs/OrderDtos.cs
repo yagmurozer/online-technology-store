@@ -65,3 +65,19 @@ public sealed class DeliverOrderResult
         new() { Success = false, ErrorMessage = errorMessage };
 }
 
+/// <summary>
+/// Customer-owned purchase information with historical pricing.
+/// </summary>
+public sealed record CustomerPurchaseDto(
+    int OrderId,
+    int OrderItemId,
+    int ProductId,
+    string ProductName,
+    int Quantity,
+    decimal UnitPrice,
+    string OrderStatus,
+    DateTime OrderedAt,
+    DateTime? DeliveredAt,
+    int? ReturnId
+);
+

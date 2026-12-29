@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Online Technology Store</title>
+    <link rel="stylesheet" href="styles.css">
+    <script defer src="customer.js"></script>
+</head>
+<body>
+    <header>
+        <div class="wrap row">
+            <strong class="brand"><span>OTS</span> Online Technology Store</strong>
+            <div class="row" id="session" hidden><strong id="name"></strong><button id="leave" class="light">Sign out</button></div>
+        </div>
+    </header>
+    <main class="wrap">
+        <p id="message" role="status" tabindex="-1" hidden></p>
+        <section id="login">
+            <div class="hero">
+                <div class="eyebrow">OTS &nbsp; / &nbsp; Tech collection</div>
+                <h1>Find your <br>next <em>device.</em></h1>
+                <p>Shop laptops, phones and accessories. Follow your orders and returns in one place.</p>
+                <svg viewBox="0 0 500 258" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="screen" x2=".85" y2="1"><stop stop-color="#2941bb" /><stop offset="1" stop-color="#111338" /></linearGradient>
+                        <linearGradient id="glass" x2="1" y2=".4"><stop stop-color="#dffff4" /><stop offset=".45" stop-color="#61e6cf" /><stop offset="1" stop-color="#5674ee" /></linearGradient>
+                    </defs>
+                    <ellipse cx="252" cy="220" rx="202" ry="19" fill="#071721" opacity=".52" />
+                    <g transform="rotate(-6 240 123)">
+                        <rect x="90" y="24" width="301" height="176" rx="12" fill="#071824" stroke="#a2bbd0" stroke-width="3" />
+                        <rect x="99" y="33" width="283" height="158" rx="5" fill="url(#screen)" />
+                        <path d="M99 180Q159 -5 245 96T382 60V191H99Z" fill="url(#glass)" />
+                        <path d="M99 188Q165 35 243 132T382 104V191H99Z" fill="#244cab" />
+                        <path d="M99 191Q159 89 235 155T382 151V191Z" fill="#102551" />
+                        <path d="M60 199H420Q420 213 401 213H79Q60 213 60 199" fill="url(#glass)" />
+                        <path d="M211 199H269L263 204H217Z" fill="#627d9c" />
+                    </g>
+                    <g transform="rotate(10 397 158)">
+                        <rect x="359" y="73" width="81" height="157" rx="15" fill="#071721" stroke="#ccf1ff" stroke-width="2" />
+                        <rect x="364" y="78" width="71" height="147" rx="11" fill="url(#glass)" />
+                        <circle cx="399" cy="150" r="33" fill="url(#screen)" />
+                        <circle cx="399" cy="174" r="32" fill="url(#glass)" />
+                        <rect x="386" y="82" width="27" height="6" rx="3" fill="#071721" />
+                    </g>
+                </svg>
+            </div>
+            <form id="identity" autocomplete="off">
+                <div class="eyebrow">Demo store</div>
+                <h2>Sign in</h2>
+                <p>Use a demo account below. Never enter a personal password.</p>
+                <label for="user">Username</label><input id="user" required maxlength="60" autocapitalize="none" spellcheck="false">
+                <label for="password">Password</label>
+                <div class="password"><input type="password" id="password" required maxlength="80" autocomplete="off"><button class="light" type="button" id="reveal">Show</button></div>
+                <button id="submit">Sign in &nbsp; →</button>
+                <details open>
+                    <summary>Demo accounts</summary>
+                    <div class="row"><b>Customer</b><code>alice / demo-alice</code></div>
+                    <div class="row"><b>Staff</b><code>sam / demo-sam</code></div>
+                </details>
+            </form>
+        </section>
+        <section id="staff" hidden>
+            <div class="row"><h1>Staff workspace</h1><button id="reload">Refresh</button></div>
+            <h2>Returns awaiting action</h2><p>Read-only preview</p><div id="queue" class="grid"></div>
+        </section>
+        <div id="store" hidden>
+            <nav class="row" aria-label="Store">
+                <button id="shop" aria-pressed="true">Catalogue</button>
+                <button id="history" aria-pressed="false">Purchases &amp; returns</button>
+                <button class="light" id="refresh">Refresh</button>
+            </nav>
+            <section id="catalogue">
+                <div class="layout">
+                    <div>
+                        <h1>Shop technology</h1>
+                        <div class="row tools">
+                            <input type="search" id="search" placeholder="Search products" aria-label="Search products">
+                            <select id="filter" aria-label="Category"><option value="">All categories</option></select>
+                        </div>
+                        <div id="products" class="grid"></div>
+                    </div>
+                    <aside>
+                        <div class="row"><h2>Your basket</h2><b id="count"></b></div>
+                        <div id="basket"></div>
+                        <div class="row total"><strong>Subtotal</strong><strong id="sum"></strong></div>
+                        <button id="checkout" disabled>Place order</button>
+                        <small>Simulated payment. No money will be taken. Prices and stock are checked at checkout.</small>
+                    </aside>
+                </div>
+            </section>
+            <section id="orders" hidden>
+                <h1>Purchases &amp; returns</h1>
+                <p>Choose a delivered item to request a return. The store checks the deadline when you submit.</p>
+                <div id="lines" class="grid"></div>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

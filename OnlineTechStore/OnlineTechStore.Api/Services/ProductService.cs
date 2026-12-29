@@ -22,8 +22,9 @@ public sealed class ProductService : IProductService
     {
         return await _dbContext.Products
             .AsNoTracking()
+            .Where(p => p.IsActive)
             .Include(p => p.Category)
-            .OrderBy(p => p.Id)
+                    .OrderBy(p => p.Id)
             .Select(p => new ProductResponseDto
             {
                 Id = p.Id,

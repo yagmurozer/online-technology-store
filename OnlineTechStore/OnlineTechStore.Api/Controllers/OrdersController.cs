@@ -19,6 +19,35 @@ public sealed class OrdersController : ControllerBase
     }
 
     /// <summary>
+    /// Returns purchase history for the authenticated customer.
+    /// </summary>
+    [HttpGet("mine/items")]
+    [RequireRole(UserRole.Customer)]
+    [ProducesResponseType(typeof(IReadOnlyList<CustomerPurchaseDto>), 200)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    public async Task<ActionResult<IReadOnlyList<CustomerPurchaseDto>>>
+        GetMyPurchases(CancellationToken cancellationToken)
+    {
+        var customer = HttpContext.GetCurrentUser();
+
+        if (customer is null)
+        {
+            return Unauthorized(new
+            {
+                error = "A valid customer identity is required."
+            });
+        }
+
+        var purchases = await _orderService
+            .GetCustomerPurchasesAsync(
+                customer.Id,
+                cancellationToken);
+
+        return Ok(purchases);
+    }
+
+    /// <summary>
     /// Places an order for the verified customer.
     /// UR-04 / OTS-11
     /// </summary>
