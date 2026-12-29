@@ -521,3 +521,96 @@ article .price {
     color: #982525;
     border-left: 4px solid #d64545;
 }
+
+/* Staff workspace (OTS-53) */
+#staff #reload {
+    margin-left: auto;
+}
+
+#staff .muted {
+    color: var(--muted);
+    font-size: 14px;
+    margin-top: 4px;
+}
+
+#staff .staff-single {
+    max-width: 560px;
+    margin: 18px 0 50px;
+}
+
+#staff .staff-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+#staff .staff-form label {
+    font-weight: 650;
+    font-size: 14px;
+    margin-top: 6px;
+}
+
+#staff .staff-form input,
+#staff .staff-form select,
+#staff .staff-form textarea,
+#queue textarea {
+    width: 100%;
+    min-width: 0;
+}
+
+#staff .staff-form button[type="submit"] {
+    margin-top: 10px;
+    padding: 11px 16px;
+}
+
+#staff .staff-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 6px;
+}
+
+#staff .staff-actions button {
+    flex: 1 1 130px;
+    font-size: 14px;
+}
+
+#staff .staff-divider {
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+    margin-top: 6px;
+}
+
+#staff button.danger {
+    background: #b83227;
+    color: white;
+}
+
+#staff .staff-receipt {
+    margin-top: 16px;
+    padding: 16px 18px;
+    border-radius: 12px;
+    background: white;
+    border: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+#staff .staff-receipt p {
+    font-size: 14px;
+    color: var(--ink);
+}
+
+#staff .staff-meta {
+    font-size: 14px;
+    color: var(--muted);
+}
+
+#queue .notice {
+    padding: 4px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 8px;
+}
